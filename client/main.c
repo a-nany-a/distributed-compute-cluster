@@ -1,14 +1,18 @@
 #include "client.h"
 #include "connection.h"
+#include "discovery.h"
+#include "commands.h"
+
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <errno.h>
-#include "discovery.h"
+#include <stdint.h>
 
-static int parse_port(const char *str, uint16_t *port) {
+static int parse_port(const char *str, uint16_t *port)
+{
     char *end;
     errno = 0;
 
@@ -23,10 +27,11 @@ static int parse_port(const char *str, uint16_t *port) {
     return 0;
 }
 
-int validate_username(const char *username) {
+int validate_username(const char *username)
+{
     size_t len = strlen(username);
 
-    if (len < 1 || len > MAX_USERNAME)
+    if (len < 1 || len > MAX_USERNAME - 1)
         return 0;
 
     for (size_t i = 0; i < len; i++) {
@@ -39,14 +44,15 @@ int validate_username(const char *username) {
     return 1;
 }
 
-int parse_arguments(int argc, char *argv[], ClientConfig *config) {
+int parse_arguments(int argc, char *argv[], ClientConfig *config)
+{
     memset(config, 0, sizeof(*config));
 
     config->discovery_port = DEFAULT_DISCOVERY_PORT;
 
     int i = 1;
 
-    // Optional fallback scheduler IP and port.
+    /* Optional fallback scheduler IP and port. */
     if (i < argc && argv[i][0] != '-') {
         if (i + 1 >= argc) {
             fprintf(stderr, "Missing scheduler port\n");
@@ -86,7 +92,6 @@ int parse_arguments(int argc, char *argv[], ClientConfig *config) {
             config->username_provided = true;
             i += 2;
         }
-
         else if (strcmp(argv[i], "-discovery-port") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "Missing discovery port\n");
@@ -101,7 +106,6 @@ int parse_arguments(int argc, char *argv[], ClientConfig *config) {
 
             i += 2;
         }
-
         else {
             fprintf(stderr, "Unknown argument: %s\n", argv[i]);
             return -1;
@@ -111,7 +115,8 @@ int parse_arguments(int argc, char *argv[], ClientConfig *config) {
     return 0;
 }
 
-int obtain_username(ClientConfig *config) {
+int obtain_username(ClientConfig *config)
+{
     if (config->username_provided)
         return 0;
 
@@ -135,10 +140,11 @@ int obtain_username(ClientConfig *config) {
     }
 }
 
-
-int main(int argc, char *argv[]) {
+int main(int argc, char *argv[])
+{
     ClientConfig config;
 
+    /* 1. Parse command-line arguments. */
     if (parse_arguments(argc, argv, &config) < 0) {
         fprintf(stderr,
             "Usage: ./client [scheduler_ip scheduler_port] "
@@ -146,6 +152,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    /* 2. Obtain username. */
     if (obtain_username(&config) < 0) {
         fprintf(stderr, "Failed to obtain username\n");
         return 1;
@@ -153,6 +160,7 @@ int main(int argc, char *argv[]) {
 
     printf("Logged in as %s.\n", config.username);
 
+    /* 3. Discover scheduler or use fallback. */
     char discovered_ip[64];
     uint16_t discovered_port;
 
@@ -164,18 +172,19 @@ int main(int argc, char *argv[]) {
                            sizeof(discovered_ip),
                            &discovered_port) == 0) {
 
-        strcpy(config.scheduler_ip, discovered_ip);
+        snprintf(config.scheduler_ip,
+                 sizeof(config.scheduler_ip),
+                 "%s", discovered_ip);
+
         config.scheduler_port = discovered_port;
         config.has_fallback = true;
     }
-
     else if (config.has_fallback) {
         printf("[Client] No discovery reply, using fallback "
                "%s:%u\n",
                config.scheduler_ip,
                config.scheduler_port);
     }
-
     else {
         fprintf(stderr,
                 "[Client] Discovery failed. "
@@ -183,27 +192,31 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-int sock = connect_to_scheduler(config.scheduler_ip, config.scheduler_port);
+    /* 4. Establish TCP connection. */
+    int sock = connect_to_scheduler(
+        config.scheduler_ip,
+        config.scheduler_port
+    );
 
-if (sock < 0) {
-    fprintf(stderr, "[Client] Could not connect to scheduler.\n");
-    return 1;
-}
+    if (sock < 0) {
+        fprintf(stderr,
+                "[Client] Could not connect to scheduler.\n");
+        return 1;
+    }
 
-if (client_login(sock, config.username) < 0) {
+    /* 5. Login. */
+    if (client_login(sock, config.username) < 0) {
+        close(sock);
+        return 1;
+    }
+
+    /* 6. Start interactive command loop. */
+    printf("[Client] Ready for commands.\n");
+
+    int result = run_command_loop(sock);
+
+    /* 7. Close connection. */
     close(sock);
-    return 1;
-}
 
-/* Command loop will be implemented next. */
-
-close(sock);
-    /*
-     * Next stage:
-     * Establish TCP connection.
-     * Send LOGIN.
-     * Start command loop.
-     */
-
-    return 0;
+    return result < 0 ? 1 : 0;
 }
