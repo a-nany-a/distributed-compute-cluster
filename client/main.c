@@ -1,5 +1,6 @@
 #include "client.h"
-
+#include "connection.h"
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -182,6 +183,21 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+int sock = connect_to_scheduler(config.scheduler_ip, config.scheduler_port);
+
+if (sock < 0) {
+    fprintf(stderr, "[Client] Could not connect to scheduler.\n");
+    return 1;
+}
+
+if (client_login(sock, config.username) < 0) {
+    close(sock);
+    return 1;
+}
+
+/* Command loop will be implemented next. */
+
+close(sock);
     /*
      * Next stage:
      * Establish TCP connection.
