@@ -5,6 +5,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <errno.h>
+#include "discovery.h"
 
 static int parse_port(const char *str, uint16_t *port) {
     char *end;
@@ -133,6 +134,7 @@ int obtain_username(ClientConfig *config) {
     }
 }
 
+
 int main(int argc, char *argv[]) {
     ClientConfig config;
 
@@ -148,24 +150,43 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    printf("Username: %s\n", config.username);
+    printf("Logged in as %s.\n", config.username);
 
-    printf("Discovery port: %u\n",
-           config.discovery_port);
+    char discovered_ip[64];
+    uint16_t discovered_port;
 
-    if (config.has_fallback) {
-        printf("Fallback scheduler: %s:%u\n",
+    printf("[Client] Looking for scheduler via UDP discovery "
+           "(port %u)...\n", config.discovery_port);
+
+    if (discover_scheduler(config.discovery_port,
+                           discovered_ip,
+                           sizeof(discovered_ip),
+                           &discovered_port) == 0) {
+
+        strcpy(config.scheduler_ip, discovered_ip);
+        config.scheduler_port = discovered_port;
+        config.has_fallback = true;
+    }
+
+    else if (config.has_fallback) {
+        printf("[Client] No discovery reply, using fallback "
+               "%s:%u\n",
                config.scheduler_ip,
                config.scheduler_port);
     }
 
+    else {
+        fprintf(stderr,
+                "[Client] Discovery failed. "
+                "No fallback address provided.\n");
+        return 1;
+    }
+
     /*
-     * Next:
-     * 1. Perform UDP scheduler discovery.
-     * 2. Use fallback only if discovery fails.
-     * 3. Establish TCP connection.
-     * 4. Send LOGIN message.
-     * 5. Start client command loop.
+     * Next stage:
+     * Establish TCP connection.
+     * Send LOGIN.
+     * Start command loop.
      */
 
     return 0;
