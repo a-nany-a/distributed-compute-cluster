@@ -1,0 +1,219 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "worker.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void usage(const char *program) {
+    fprintf(stderr,
+        "Usage: %s [<scheduler_ip> <scheduler_port>] "
+        "-cores <num> -ram <MB> [-gpu <num>] "
+        "[-discovery-port <port>]\n",
+        program
+    );
+}
+
+static bool parse_uint(const char *str, uint64_t *value) {
+    char *end;
+
+    if (str == NULL || *str == '\0' || *str == '-') {
+        return false;
+    }
+
+    errno = 0;
+    unsigned long long parsed = strtoull(str, &end, 10);
+
+    if (errno != 0 || *end != '\0') {
+        return false;
+    }
+
+    *value = (uint64_t)parsed;
+    return true;
+}
+
+static bool parse_port(const char *str, uint16_t *port) {
+    uint64_t value;
+
+    if (!parse_uint(str, &value) || value == 0 || value > 65535) {
+        return false;
+    }
+
+    *port = (uint16_t)value;
+    return true;
+}
+
+static long get_available_cores(void) {
+    return sysconf(_SC_NPROCESSORS_ONLN);
+}
+
+static uint64_t get_available_ram_mb(void) {
+    long pages = sysconf(_SC_PHYS_PAGES);
+    long page_size = sysconf(_SC_PAGESIZE);
+
+    if (pages <= 0 || page_size <= 0) {
+        return 0;
+    }
+
+    uint64_t p = (uint64_t)pages;
+    uint64_t s = (uint64_t)page_size;
+
+    if (p > UINT64_MAX / s) {
+        return 0;
+    }
+
+    uint64_t total_bytes = p * s;
+
+    return total_bytes / (1024ULL * 1024ULL);
+}
+
+static bool parse_args(
+    int argc,
+    char **argv,
+    worker_config_t *config
+) {
+    bool cores_set = false;
+    bool ram_set = false;
+
+    uint64_t value;
+
+    config->scheduler_ip = NULL;
+    config->scheduler_port = 0;
+
+    config->cores = 0;
+    config->ram_mb = 0;
+    config->gpu = 0;
+
+    config->discovery_port = DEFAULT_DISCOVERY_PORT;
+
+    int i = 1;
+
+    if (i < argc && argv[i][0] != '-') {
+        if (i + 1 >= argc || argv[i + 1][0] == '-') {
+            return false;
+        }
+
+        config->scheduler_ip = argv[i];
+
+        if (!parse_port(argv[i + 1], &config->scheduler_port)) {
+            return false;
+        }
+
+        i += 2;
+    }
+
+    while (i < argc) {
+        if (strcmp(argv[i], "-cores") == 0) {
+            if (cores_set || i + 1 >= argc ||
+                !parse_uint(argv[i + 1], &value) ||
+                value == 0 || value > UINT_MAX) {
+                return false;
+            }
+
+            config->cores = (unsigned int)value;
+            cores_set = true;
+            i += 2;
+        }
+
+        else if (strcmp(argv[i], "-ram") == 0) {
+            if (ram_set || i + 1 >= argc ||
+                !parse_uint(argv[i + 1], &value) ||
+                value == 0) {
+                return false;
+            }
+
+            config->ram_mb = value;
+            ram_set = true;
+            i += 2;
+        }
+
+        else if (strcmp(argv[i], "-gpu") == 0) {
+            if (i + 1 >= argc ||
+                !parse_uint(argv[i + 1], &value) ||
+                value > UINT_MAX) {
+                return false;
+            }
+
+            config->gpu = (unsigned int)value;
+            i += 2;
+        }
+
+        else if (strcmp(argv[i], "-discovery-port") == 0) {
+            if (i + 1 >= argc ||
+                !parse_port(argv[i + 1], &config->discovery_port)) {
+                return false;
+            }
+
+            i += 2;
+        }
+
+        else {
+            return false;
+        }
+    }
+
+    return cores_set && ram_set;
+}
+
+int main(int argc, char **argv) {
+    worker_config_t config;
+
+    if (!parse_args(argc, argv, &config)) {
+        usage(argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    long available_cores = get_available_cores();
+
+    if (available_cores <= 0) {
+        fprintf(stderr, "[WORKER] Failed to detect CPU cores.\n");
+        return EXIT_FAILURE;
+    }
+
+    if (config.cores > (unsigned long)available_cores) {
+        fprintf(stderr,
+            "[WORKER] Warning: Clamping cores from %u to %ld.\n",
+            config.cores,
+            available_cores
+        );
+
+        config.cores = (unsigned int)available_cores;
+    }
+
+    uint64_t available_ram = get_available_ram_mb();
+
+    if (available_ram == 0) {
+        fprintf(stderr, "[WORKER] Failed to detect physical RAM.\n");
+        return EXIT_FAILURE;
+    }
+
+    if (config.ram_mb > available_ram) {
+        fprintf(stderr,
+            "[WORKER] Warning: Clamping RAM from %" PRIu64
+            " MB to %" PRIu64 " MB.\n",
+            config.ram_mb,
+            available_ram
+        );
+
+        config.ram_mb = available_ram;
+    }
+
+    printf("[WORKER] Configuration:\n");
+    printf("[WORKER] Cores: %u\n", config.cores);
+    printf("[WORKER] RAM: %" PRIu64 " MB\n", config.ram_mb);
+    printf("[WORKER] GPU: %u\n", config.gpu);
+    printf("[WORKER] Discovery port: %u\n", config.discovery_port);
+
+    if (config.scheduler_ip != NULL) {
+        printf("[WORKER] Fallback scheduler: %s:%u\n", config.scheduler_ip, config.scheduler_port);
+    }
+
+    return EXIT_SUCCESS;
+}
