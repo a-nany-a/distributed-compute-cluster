@@ -1,0 +1,387 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "worker.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define MB_TO_BYTES (1024ULL * 1024ULL)
+
+static int copy_binary(
+    const char *source,
+    const char *destination
+) {
+    int src_fd = open(source, O_RDONLY);
+
+    if (src_fd < 0) {
+        return -1;
+    }
+
+    struct stat st;
+
+    if (fstat(src_fd, &st) < 0) {
+        close(src_fd);
+        return -1;
+    }
+
+    int dst_fd = open(
+        destination,
+        O_WRONLY | O_CREAT | O_EXCL,
+        0700
+    );
+
+    if (dst_fd < 0) {
+        close(src_fd);
+        return -1;
+    }
+
+    char buffer[8192];
+    ssize_t bytes_read;
+    int result = 0;
+
+    while ((bytes_read = read(src_fd, buffer, sizeof(buffer))) > 0) {
+        ssize_t offset = 0;
+
+        while (offset < bytes_read) {
+            ssize_t bytes_written = write(
+                dst_fd,
+                buffer + offset,
+                (size_t)(bytes_read - offset)
+            );
+
+            if (bytes_written < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+
+                result = -1;
+                break;
+            }
+
+            offset += bytes_written;
+        }
+
+        if (result < 0) {
+            break;
+        }
+    }
+
+    if (bytes_read < 0) {
+        result = -1;
+    }
+
+    if (fchmod(dst_fd, st.st_mode & 0777) < 0) {
+        result = -1;
+    }
+
+    close(src_fd);
+    close(dst_fd);
+
+    return result;
+}
+
+static const char *get_basename(const char *path) {
+    const char *slash = strrchr(path, '/');
+
+    return slash ? slash + 1 : path;
+}
+
+static int setup_workdir(
+    int32_t job_id,
+    const char *binary_source,
+    const char *binary_name,
+    char *workdir,
+    size_t workdir_size,
+    char *executable,
+    size_t executable_size
+) {
+    if (snprintf(
+        workdir,
+        workdir_size,
+        "/tmp/osn_job_%d",
+        job_id
+    ) >= (int)workdir_size) {
+        return -1;
+    }
+
+    if (mkdir(workdir, 0700) < 0) {
+        return -1;
+    }
+
+    if (chdir(workdir) < 0) {
+        return -1;
+    }
+
+    if (binary_source != NULL) {
+        const char *name = get_basename(binary_name);
+
+        if (*name == '\0') {
+            return -1;
+        }
+
+        char local_binary[256];
+
+        if (snprintf(
+            local_binary,
+            sizeof(local_binary),
+            "%s",
+            name
+        ) >= (int)sizeof(local_binary)) {
+            return -1;
+        }
+
+        if (copy_binary(binary_source, local_binary) < 0) {
+            return -1;
+        }
+
+        if (snprintf(
+            executable,
+            executable_size,
+            "./%s",
+            local_binary
+        ) >= (int)executable_size) {
+            return -1;
+        }
+    } else {
+        if (snprintf(
+            executable,
+            executable_size,
+            "%s",
+            binary_name
+        ) >= (int)executable_size) {
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+static int drop_privileges(
+    const char *binary_path
+) {
+    if (geteuid() != 0) {
+        return 0;
+    }
+
+    struct passwd *user = getpwnam("nobody");
+
+    if (user == NULL) {
+        return -1;
+    }
+
+    if (chown(".", user->pw_uid, user->pw_gid) < 0) {
+        return -1;
+    }
+
+    if (strcmp(binary_path, "") != 0 &&
+        binary_path[0] == '.' &&
+        chown(binary_path, user->pw_uid, user->pw_gid) < 0) {
+        return -1;
+    }
+
+    if (setgid(user->pw_gid) < 0) {
+        return -1;
+    }
+
+    if (setuid(user->pw_uid) < 0) {
+        return -1;
+    }
+
+    return 0;
+}
+
+static int apply_resource_limits(const job_spec_t *spec) {
+    struct rlimit limit;
+
+    if (spec->time_sec <= 0) {
+        return -1;
+    }
+
+    limit.rlim_cur = (rlim_t)spec->time_sec;
+    limit.rlim_max = (rlim_t)spec->time_sec;
+
+    if (setrlimit(RLIMIT_CPU, &limit) < 0) {
+        return -1;
+    }
+
+    if (spec->ram_mb <= 0) {
+        return -1;
+    }
+
+    uint64_t ram_bytes = (uint64_t)spec->ram_mb * MB_TO_BYTES;
+
+    limit.rlim_cur = (rlim_t)ram_bytes;
+    limit.rlim_max = (rlim_t)ram_bytes;
+
+    if ((uint64_t)limit.rlim_cur != ram_bytes) {
+        return -1;
+    }
+
+    if (setrlimit(RLIMIT_AS, &limit) < 0) {
+        return -1;
+    }
+
+    limit.rlim_cur = WORKER_NPROC_LIMIT;
+    limit.rlim_max = WORKER_NPROC_LIMIT;
+
+    if (setrlimit(RLIMIT_NPROC, &limit) < 0) {
+        return -1;
+    }
+
+    return 0;
+}
+
+static void execute_child(
+    int32_t job_id,
+    const job_spec_t *spec,
+    const char *binary_source
+) {
+    char workdir[64];
+    char executable[512];
+
+    if (setup_workdir(
+        job_id,
+        binary_source,
+        spec->binary,
+        workdir,
+        sizeof(workdir),
+        executable,
+        sizeof(executable)
+    ) < 0) {
+        _exit(126);
+    }
+
+    if (drop_privileges(executable) < 0) {
+        _exit(126);
+    }
+
+    if (apply_resource_limits(spec) < 0) {
+        _exit(126);
+    }
+
+    char *const args[] = {
+        executable,
+        NULL
+    };
+
+    execvp(executable, args);
+
+    _exit(127);
+}
+
+int worker_start_job(
+    int32_t job_id,
+    const job_spec_t *spec,
+    const char *binary_source,
+    worker_job_process_t *process
+) {
+    if (spec == NULL || process == NULL ||
+        spec->binary[0] == '\0' ||
+        spec->time_sec <= 0 ||
+        spec->ram_mb <= 0 ||
+        job_id <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    memset(process, 0, sizeof(*process));
+
+    process->job_id = job_id;
+
+    if (snprintf(
+        process->workdir,
+        sizeof(process->workdir),
+        "/tmp/osn_job_%d",
+        job_id
+    ) >= (int)sizeof(process->workdir)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    if (clock_gettime(CLOCK_MONOTONIC, &process->started_at) < 0) {
+        return -1;
+    }
+
+    process->deadline = process->started_at;
+    process->deadline.tv_sec += spec->time_sec;
+
+    pid_t pid = fork();
+
+    if (pid < 0) {
+        return -1;
+    }
+
+    if (pid == 0) {
+        execute_child(job_id, spec, binary_source);
+        _exit(127);
+    }
+
+    process->pid = pid;
+
+    return 0;
+}
+
+int worker_poll_job(worker_job_process_t *process) {
+    if (process == NULL || process->pid <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (process->finished) {
+        return 1;
+    }
+
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
+        return -1;
+    }
+
+    if (!process->timed_out) {
+        bool expired =
+            now.tv_sec > process->deadline.tv_sec ||
+            (now.tv_sec == process->deadline.tv_sec &&
+             now.tv_nsec >= process->deadline.tv_nsec);
+
+        if (expired) {
+            process->timed_out = true;
+
+            if (kill(process->pid, SIGKILL) < 0 &&
+                errno != ESRCH) {
+                return -1;
+            }
+        }
+    }
+
+    int status;
+
+    pid_t result = waitpid(process->pid, &status, WNOHANG);
+
+    if (result < 0) {
+        if (errno == EINTR) {
+            return 0;
+        }
+
+        return -1;
+    }
+
+    if (result == 0) {
+        return 0;
+    }
+
+    process->wait_status = status;
+    process->finished = true;
+
+    return 1;
+}

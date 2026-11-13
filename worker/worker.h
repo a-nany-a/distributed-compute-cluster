@@ -1,9 +1,16 @@
 #ifndef WORKER_H
 #define WORKER_H
 
+#include <stdbool.h>
 #include <stdint.h>
+#include <sys/types.h>
+#include <time.h>
+
+#include "../common/types.h"
 
 #define DEFAULT_DISCOVERY_PORT 9999
+
+#define WORKER_NPROC_LIMIT 64
 
 typedef struct {
     char *scheduler_ip;
@@ -14,7 +21,30 @@ typedef struct {
     unsigned int gpu;
 
     uint16_t discovery_port;
-
 } worker_config_t;
+
+typedef struct {
+    int32_t job_id;
+    pid_t pid;
+
+    struct timespec started_at;
+    struct timespec deadline;
+
+    bool timed_out;
+    bool finished;
+
+    int wait_status;
+
+    char workdir[64];
+} worker_job_process_t;
+
+int worker_start_job(
+    int32_t job_id,
+    const job_spec_t *spec,
+    const char *binary_source,
+    worker_job_process_t *process
+);
+
+int worker_poll_job(worker_job_process_t *process);
 
 #endif
