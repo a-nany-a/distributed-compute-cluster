@@ -19,6 +19,8 @@
 
 /* Shared state */
 static atomic_int scheduler_disconnected = 0;
+static atomic_int completed_log_job = -1;
+static atomic_int intentional_shutdown = 0;
 
 /* Signal-handler flags */
 static volatile sig_atomic_t follow_active = 0;
@@ -325,7 +327,8 @@ static int handle_server_message(int sock)
     void *payload = NULL;
 
     if (recv_msg(sock, &type, &payload, &len) < 0) {
-        fprintf(stderr, "\n[Client] Scheduler disconnected.\n");
+        if (!atomic_load(&intentional_shutdown))
+            fprintf(stderr, "\n[Client] Scheduler disconnected.\n");
         return -1;
     }
 
@@ -412,12 +415,8 @@ static int handle_server_message(int sock)
 
             printf("\n-- Job %d finished --\n", response.job_id);
 
-            if (follow_active &&
-                response.job_id == active_follow_job) {
-                follow_active = 0;
-                active_follow_job = -1;
-                stop_follow_requested = 0;
-            }
+            /* Notify the main thread; it owns the follow-state variables. */
+            atomic_store(&completed_log_job, response.job_id);
 
             break;
         }
@@ -445,7 +444,8 @@ static void *reader_thread(void *arg)
 
     while (!atomic_load(&scheduler_disconnected)) {
         if (handle_server_message(sock) < 0) {
-            atomic_store(&scheduler_disconnected, 1);
+            if (!atomic_load(&intentional_shutdown))
+                atomic_store(&scheduler_disconnected, 1);
             break;
         }
     }
@@ -595,16 +595,25 @@ static int process_command(int sock, char *line)
             }
         }
 
-        if (send_job_request(sock, type, job_id) < 0)
-            return -1;
-
         if (type == MSG_LOGS_FOLLOW) {
+            /* Set state before sending: the server may respond immediately. */
             active_follow_job = job_id;
             stop_follow_requested = 0;
             follow_active = 1;
 
+            if (send_job_request(sock, type, job_id) < 0) {
+                follow_active = 0;
+                active_follow_job = -1;
+                stop_follow_requested = 0;
+                return -1;
+            }
+
             printf("[Client] Following logs for job %d. "
                    "Press Ctrl+C to stop.\n", job_id);
+        }
+        else {
+            if (send_job_request(sock, type, job_id) < 0)
+                return -1;
         }
 
         return 0;
@@ -628,6 +637,8 @@ int run_command_loop(int sock)
     char input[COMMAND_BUFFER_SIZE];
 
     atomic_store(&scheduler_disconnected, 0);
+    atomic_store(&completed_log_job, -1);
+    atomic_store(&intentional_shutdown, 0);
 
     follow_active = 0;
     stop_follow_requested = 0;
@@ -656,6 +667,18 @@ int run_command_loop(int sock)
     int result = 0;
 
     while (!atomic_load(&scheduler_disconnected)) {
+
+        /* Handle natural completion of a followed job on the main thread. */
+        int completed_job = atomic_exchange(&completed_log_job, -1);
+
+        if (completed_job > 0 &&
+            follow_active &&
+            completed_job == active_follow_job) {
+            follow_active = 0;
+            active_follow_job = -1;
+            stop_follow_requested = 0;
+            /* The prompt was already printed after the logs -f command. */
+        }
 
         /* Ctrl+C while following logs: unsubscribe. */
         if (stop_follow_requested && follow_active) {
@@ -740,7 +763,9 @@ int run_command_loop(int sock)
     /*
      * Wake the reader thread if it is blocked in recv_msg().
      */
-    shutdown(sock, SHUT_RD);
+    /* Distinguish a user-requested exit from a real network failure. */
+    atomic_store(&intentional_shutdown, 1);
+    shutdown(sock, SHUT_RDWR);
     pthread_join(reader, NULL);
 
     return atomic_load(&scheduler_disconnected) ? -1 : result;
