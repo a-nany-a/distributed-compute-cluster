@@ -101,6 +101,9 @@ static int send_job_request(int sock, uint32_t type,
 }
 
 
+/* ---------------------------------------------------------
+   Submit command
+   --------------------------------------------------------- */
 
 static int send_submit_request(int sock, char *saveptr)
 {
@@ -133,7 +136,7 @@ static int send_submit_request(int sock, char *saveptr)
 
     while ((flag = strtok_r(NULL, " \t", &saveptr)) != NULL) {
 
-        /* -preemptible is a standalone flag. */
+        /* Standalone flag */
         if (strcmp(flag, "-preemptible") == 0) {
             if (have_preemptible) {
                 printf("Duplicate -preemptible\n");
@@ -152,10 +155,10 @@ static int send_submit_request(int sock, char *saveptr)
             return 0;
         }
 
-        /* Dependency list is text, not a single integer. */
+        /* Dependency list */
         if (strcmp(flag, "-depends-on") == 0) {
-            if (have_deps || strlen(value) >=
-                             sizeof(request.spec.depends_on)) {
+            if (have_deps ||
+                strlen(value) >= sizeof(request.spec.depends_on)) {
                 printf("Invalid or duplicate -depends-on\n");
                 return 0;
             }
@@ -290,6 +293,7 @@ static int handle_server_message(int sock)
     }
 
     switch (type) {
+
         case MSG_REPLY:
         case MSG_ERROR:
         case MSG_LOGIN_ACK:
@@ -360,9 +364,26 @@ static int handle_server_message(int sock)
             }
             break;
 
-        case MSG_LOG_END:
-            printf("\n[Client] End of logs.\n");
+        case MSG_LOG_END: {
+            if (len < sizeof(p_job_ref_t)) {
+                printf("\n[Client] Invalid log-end message.\n");
+                break;
+            }
+
+            p_job_ref_t response;
+            memcpy(&response, payload, sizeof(response));
+
+            printf("\n-- Job %d finished --\n", response.job_id);
+
+            if (follow_active &&
+                response.job_id == active_follow_job) {
+                follow_active = 0;
+                active_follow_job = -1;
+                stop_follow_requested = 0;
+            }
+
             break;
+        }
 
         default:
             printf("\n[Client] Unexpected message type: %u\n",
@@ -413,10 +434,12 @@ static int process_command(int sock, char *line)
         return 1;
     }
 
+    /* Submit */
     if (strcmp(command, "submit") == 0) {
         return send_submit_request(sock, saveptr);
     }
 
+    /* Nodes */
     if (strcmp(command, "nodes") == 0) {
         if (strtok_r(NULL, " \t", &saveptr) != NULL) {
             printf("Usage: nodes\n");
@@ -429,6 +452,59 @@ static int process_command(int sock, char *line)
         return 0;
     }
 
+    /* Migrate */
+    if (strcmp(command, "migrate") == 0) {
+        char *arg = strtok_r(NULL, " \t", &saveptr);
+        int32_t job_id;
+
+        if (parse_job_id(arg, &job_id) < 0 ||
+            strtok_r(NULL, " \t", &saveptr) != NULL) {
+            printf("Usage: migrate <job_id>\n");
+            return 0;
+        }
+
+        if (send_job_request(sock, MSG_MIGRATE, job_id) < 0)
+            return -1;
+
+        return 0;
+    }
+
+    /* List cron templates */
+    if (strcmp(command, "crons") == 0) {
+        if (strtok_r(NULL, " \t", &saveptr) != NULL) {
+            printf("Usage: crons\n");
+            return 0;
+        }
+
+        if (send_msg(sock, MSG_CRONS, NULL, 0) < 0)
+            return -1;
+
+        return 0;
+    }
+
+    /* Cancel cron template */
+    if (strcmp(command, "cancel-cron") == 0) {
+        char *arg = strtok_r(NULL, " \t", &saveptr);
+        int32_t cron_id;
+
+        if (parse_job_id(arg, &cron_id) < 0 ||
+            strtok_r(NULL, " \t", &saveptr) != NULL) {
+            printf("Usage: cancel-cron <template_id>\n");
+            return 0;
+        }
+
+        p_cron_ref_t request;
+        memset(&request, 0, sizeof(request));
+        request.cron_id = cron_id;
+
+        if (send_msg(sock, MSG_CANCEL_CRON,
+                     &request, sizeof(request)) < 0)
+            return -1;
+
+        return 0;
+    }
+
+    /* Status, logs, cancel */
     if (strcmp(command, "status") == 0 ||
         strcmp(command, "logs") == 0 ||
         strcmp(command, "cancel") == 0) {
@@ -489,6 +565,7 @@ static int process_command(int sock, char *line)
             active_follow_job = job_id;
             stop_follow_requested = 0;
             follow_active = 1;
+
             printf("[Client] Following logs for job %d. "
                    "Press Ctrl+C to stop.\n", job_id);
         }
@@ -497,7 +574,8 @@ static int process_command(int sock, char *line)
     }
 
     printf("Unknown command: %s\n", command);
-    printf("Available: submit, nodes, status, logs, cancel, quit\n");
+    printf("Available: submit, nodes, status, logs, cancel, "
+           "migrate, crons, cancel-cron, quit\n");
 
     return 0;
 }
@@ -517,6 +595,7 @@ int run_command_loop(int sock)
     follow_active = 0;
     stop_follow_requested = 0;
     exit_requested = 0;
+    active_follow_job = -1;
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -541,7 +620,7 @@ int run_command_loop(int sock)
 
     while (!atomic_load(&scheduler_disconnected)) {
 
-        /* Ctrl+C while following logs: send unsubscribe. */
+        /* Ctrl+C while following logs: unsubscribe. */
         if (stop_follow_requested && follow_active) {
             int32_t job_id = active_follow_job;
 
@@ -561,7 +640,7 @@ int run_command_loop(int sock)
             fflush(stdout);
         }
 
-        /* Ctrl+C outside log-follow mode exits the client loop. */
+        /* Ctrl+C outside follow mode exits the client. */
         if (exit_requested)
             break;
 
@@ -623,7 +702,6 @@ int run_command_loop(int sock)
 
     /*
      * Wake the reader thread if it is blocked in recv_msg().
-     * The main thread then waits for it to finish.
      */
     shutdown(sock, SHUT_RD);
     pthread_join(reader, NULL);

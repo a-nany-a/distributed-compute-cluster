@@ -158,8 +158,6 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    printf("Logged in as %s.\n", config.username);
-
     /* 3. Discover scheduler or use fallback. */
     char discovered_ip[64];
     uint16_t discovered_port;
@@ -209,6 +207,8 @@ int main(int argc, char *argv[])
         close(sock);
         return 1;
     }
+
+    printf("Logged in as %s.\n", config.username);
 
     /* 6. Start interactive command loop. */
     printf("[Client] Ready for commands.\n");
