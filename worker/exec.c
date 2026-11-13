@@ -15,6 +15,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <limits.h>
 
 #define MB_TO_BYTES (1024ULL * 1024ULL)
 
@@ -280,6 +281,45 @@ static void execute_child(
     _exit(127);
 }
 
+static int resolve_binary_source(
+    const char *source,
+    char *resolved,
+    size_t resolved_size
+) {
+    if (source == NULL) {
+        return 0;
+    }
+
+    if (source[0] == '/') {
+        if (snprintf(resolved, resolved_size, "%s", source)
+            >= (int)resolved_size) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+
+        return 0;
+    }
+
+    char cwd[PATH_MAX];
+
+    if (getcwd(cwd, sizeof(cwd)) == NULL) {
+        return -1;
+    }
+
+    if (snprintf(
+        resolved,
+        resolved_size,
+        "%s/%s",
+        cwd,
+        source
+    ) >= (int)resolved_size) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    return 0;
+}
+
 int worker_start_job(
     int32_t job_id,
     const job_spec_t *spec,
@@ -293,6 +333,16 @@ int worker_start_job(
         job_id <= 0) {
         errno = EINVAL;
         return -1;
+    }
+
+    char resolved_source[PATH_MAX];
+
+    if (resolve_binary_source(
+            binary_source,
+            resolved_source,
+            sizeof(resolved_source)
+        ) < 0) {
+            return -1;
     }
 
     memset(process, 0, sizeof(*process));
@@ -323,7 +373,11 @@ int worker_start_job(
     }
 
     if (pid == 0) {
-        execute_child(job_id, spec, binary_source);
+        execute_child(
+            job_id,
+            spec,
+            binary_source != NULL ? resolved_source : NULL
+        );
         _exit(127);
     }
 
