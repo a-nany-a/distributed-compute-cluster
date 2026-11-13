@@ -84,44 +84,46 @@ static int parse_positive_int(const char *str, int32_t *value)
     return 0;
 }
 
+
 static int validate_dependencies(const char *deps)
 {
     if (deps == NULL || *deps == '\0')
         return -1;
 
     char copy[MAX_DEPS_STR];
+    size_t len = strlen(deps);
 
-    if (strlen(deps) >= sizeof(copy))
+    if (len >= sizeof(copy))
         return -1;
+
+    // Reject empty entries: leading, trailing, or consecutive commas.
+    if (deps[0] == ',' ||
+        deps[len - 1] == ',' ||
+        strstr(deps, ",,") != NULL) {
+        return -1;
+    }
 
     snprintf(copy, sizeof(copy), "%s", deps);
 
-    char *saveptr;
+    char *saveptr = NULL;
     char *token = strtok_r(copy, ",", &saveptr);
-
-    if (token == NULL)
-        return -1;
 
     while (token != NULL) {
         int32_t id;
 
         if (token[0] == 'g') {
-            /* Group dependency: g followed by a positive ID */
+            // Group dependency: g followed by a positive ID.
             if (parse_job_id(token + 1, &id) < 0)
                 return -1;
         }
         else {
-            /* Job dependency: positive numeric ID */
+            // Job dependency: positive numeric ID.
             if (parse_job_id(token, &id) < 0)
                 return -1;
         }
 
         token = strtok_r(NULL, ",", &saveptr);
     }
-
-    /* strtok_r skips empty fields, so explicitly reject ",," */
-    if (strstr(deps, ",,") != NULL)
-        return -1;
 
     return 0;
 }

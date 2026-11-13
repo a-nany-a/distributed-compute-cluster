@@ -16,11 +16,13 @@ void log_line(const char *tag, const char *fmt, ...)
 #endif
 
     char timestamp[16];
+    strftime(timestamp, sizeof(timestamp), "%H:%M:%S", &local_time);
 
-    strftime(timestamp, sizeof(timestamp),
-             "%H:%M:%S", &local_time);
+    // Keep the entire log message together across threads.
+    flockfile(stdout);
 
-    fprintf(stdout, "[%s] [%s] ", timestamp,
+    fprintf(stdout, "[%s] [%s] ",
+            timestamp,
             tag != NULL ? tag : "INFO");
 
     va_list args;
@@ -30,4 +32,6 @@ void log_line(const char *tag, const char *fmt, ...)
 
     fputc('\n', stdout);
     fflush(stdout);
+
+    funlockfile(stdout);
 }

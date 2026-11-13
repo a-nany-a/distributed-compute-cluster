@@ -7,17 +7,43 @@
 #include <sys/socket.h>
 #include <stdint.h>
 
+/*
+ * Send all bytes, handling partial sends and interruptions.
+ * Prevent SIGPIPE when the peer has disconnected.
+ */
 static int send_all(int fd, const void *buffer, uint32_t length)
 {
     const char *p = buffer;
     uint32_t sent = 0;
 
+#ifdef SO_NOSIGPIPE
+    /*
+     * macOS: prevent this socket from generating SIGPIPE.
+     */
+    int no_sigpipe = 1;
+
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE,
+                   &no_sigpipe, sizeof(no_sigpipe)) < 0) {
+        return -1;
+    }
+#endif
+
     while (sent < length) {
-        ssize_t n = send(fd, p + sent, length - sent, 0);
+
+#ifdef MSG_NOSIGNAL
+        /* Linux: suppress SIGPIPE for this send operation. */
+        ssize_t n = send(fd, p + sent,
+                         length - sent, MSG_NOSIGNAL);
+#else
+        /* macOS: SO_NOSIGPIPE was configured above. */
+        ssize_t n = send(fd, p + sent,
+                         length - sent, 0);
+#endif
 
         if (n < 0) {
             if (errno == EINTR)
                 continue;
+
             return -1;
         }
 
@@ -30,6 +56,10 @@ static int send_all(int fd, const void *buffer, uint32_t length)
     return 0;
 }
 
+/*
+ * Receive exactly the requested number of bytes.
+ * Handles partial receives and interruptions.
+ */
 static int recv_all(int fd, void *buffer, uint32_t length)
 {
     char *p = buffer;
@@ -42,6 +72,7 @@ static int recv_all(int fd, void *buffer, uint32_t length)
         if (n < 0) {
             if (errno == EINTR)
                 continue;
+
             return -1;
         }
 
@@ -54,13 +85,20 @@ static int recv_all(int fd, void *buffer, uint32_t length)
     return 0;
 }
 
+/*
+ * Send a framed message:
+ * [4-byte message type][4-byte payload length][payload]
+ */
 int send_msg(int fd, uint32_t type,
              const void *payload, uint32_t len)
 {
-    if (len > MAX_PAYLOAD || (len > 0 && payload == NULL))
+    if (len > MAX_PAYLOAD ||
+        (len > 0 && payload == NULL)) {
         return -1;
+    }
 
     uint32_t header[2];
+
     header[0] = htonl(type);
     header[1] = htonl(len);
 
@@ -73,6 +111,10 @@ int send_msg(int fd, uint32_t type,
     return 0;
 }
 
+/*
+ * Receive a framed message.
+ * The caller owns the returned payload and must free it.
+ */
 int recv_msg(int fd, uint32_t *type,
              void **payload, uint32_t *len)
 {
