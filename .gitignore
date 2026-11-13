@@ -1,1 +1,22 @@
-.vscode
+.vscode# macOS
+.DS_Store
+
+# Compiled binaries
+a.out
+client-test
+tests/checkpoint_counter
+tests/divide_by_zero
+tests/eviction_A
+tests/eviction_B
+tests/eviction_C
+tests/infinite_loop
+tests/memory_leaker
+tests/segfault
+tests/test_sigpipe
+
+# Runtime/test output
+counter.checkpoint
+tests/test-results.txt
+
+# Object files
+*.o
