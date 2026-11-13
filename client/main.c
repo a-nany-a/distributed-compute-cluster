@@ -1,6 +1,6 @@
 #include "client.h"
 #include "connection.h"
-#include "discovery.h"
+#include "../common/discovery.h"
 #include "commands.h"
 
 #include <unistd.h>
