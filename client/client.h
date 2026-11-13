@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define MAX_USERNAME 31
+#include "../common/types.h"
 #define DEFAULT_DISCOVERY_PORT 9999
 #define MAX_INPUT 4096
 
@@ -14,7 +14,7 @@ typedef struct {
 
     uint16_t discovery_port;
 
-    char username[MAX_USERNAME + 1];
+    char username[MAX_USERNAME];
 
     bool has_fallback;
     bool username_provided;
