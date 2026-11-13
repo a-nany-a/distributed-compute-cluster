@@ -84,6 +84,48 @@ static int parse_positive_int(const char *str, int32_t *value)
     return 0;
 }
 
+static int validate_dependencies(const char *deps)
+{
+    if (deps == NULL || *deps == '\0')
+        return -1;
+
+    char copy[MAX_DEPS_STR];
+
+    if (strlen(deps) >= sizeof(copy))
+        return -1;
+
+    snprintf(copy, sizeof(copy), "%s", deps);
+
+    char *saveptr;
+    char *token = strtok_r(copy, ",", &saveptr);
+
+    if (token == NULL)
+        return -1;
+
+    while (token != NULL) {
+        int32_t id;
+
+        if (token[0] == 'g') {
+            /* Group dependency: g followed by a positive ID */
+            if (parse_job_id(token + 1, &id) < 0)
+                return -1;
+        }
+        else {
+            /* Job dependency: positive numeric ID */
+            if (parse_job_id(token, &id) < 0)
+                return -1;
+        }
+
+        token = strtok_r(NULL, ",", &saveptr);
+    }
+
+    /* strtok_r skips empty fields, so explicitly reject ",," */
+    if (strstr(deps, ",,") != NULL)
+        return -1;
+
+    return 0;
+}
+
 
 /* ---------------------------------------------------------
    Sending requests
@@ -157,26 +199,19 @@ static int send_submit_request(int sock, char *saveptr)
 
         /* Dependency list */
         if (strcmp(flag, "-depends-on") == 0) {
-            if (have_deps ||
-                strlen(value) >= sizeof(request.spec.depends_on)) {
-                printf("Invalid or duplicate -depends-on\n");
-                return 0;
-            }
+        if (have_deps || strlen(value) >= sizeof(request.spec.depends_on)) {
+            printf("Invalid or duplicate -depends-on\n");
+            return 0;}
 
-            if (value[0] == '\0' ||
-                value[0] == ',' ||
-                value[strlen(value) - 1] == ',') {
-                printf("Invalid dependency list\n");
-                return 0;
-            }
+        if (validate_dependencies(value) < 0) {
+        printf("Invalid dependency list. Use positive job IDs " "or group IDs (e.g. 1,2,g3).\n");
+        return 0;}
 
-            snprintf(request.spec.depends_on,
-                     sizeof(request.spec.depends_on),
-                     "%s", value);
+        snprintf(request.spec.depends_on, sizeof(request.spec.depends_on), "%s", value);
 
             have_deps = 1;
             continue;
-        }
+            }
 
         int32_t parsed;
 

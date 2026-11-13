@@ -79,8 +79,29 @@ def main():
                 response = struct.pack("<i", 0) + b"Mock scheduler: request received.\n"
                 send_message(conn, 215, response)
 
-            elif msg_type == 208:
-                print("Client stopped following logs.")
+            elif msg_type == 207:  # MSG_LOGS_FOLLOW
+                job_id = struct.unpack("<i", payload[:4])[0]
+                print(f"Client requested log follow for Job {job_id}")
+
+                output = struct.pack("<i", job_id) + b"Mock job output: running...\n"
+                send_message(conn, 209, output)
+
+                # Simulate the job finishing naturally.
+                send_message(conn, 210, struct.pack("<i", job_id))
+                print(f"Sent natural MSG_LOG_END for Job {job_id}")
+
+
+            elif msg_type == 208:  # MSG_LOGS_UNFOLLOW
+                job_id = struct.unpack("<i", payload[:4])[0]
+                print(f"Client stopped following Job {job_id}")
+
+                send_message(
+                    conn,
+                    210,
+                    struct.pack("<i", job_id)
+                )
+
+                print(f"Sent MSG_LOG_END for Job {job_id}")
 
     except (ConnectionError, OSError) as error:
         print("Connection ended:", error)
