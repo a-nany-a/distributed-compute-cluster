@@ -36,6 +36,9 @@ typedef struct {
     int wait_status;
 
     char workdir[64];
+
+    int output_fd;
+    off_t output_offset;
 } worker_job_process_t;
 
 int worker_start_job(
@@ -46,5 +49,9 @@ int worker_start_job(
 );
 
 int worker_poll_job(worker_job_process_t *process);
+
+int worker_monitor_output(worker_job_process_t *process);
+
+void worker_close_output(worker_job_process_t *process);
 
 #endif

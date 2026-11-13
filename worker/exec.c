@@ -185,6 +185,10 @@ static int drop_privileges(
         return -1;
     }
 
+    if (chmod(".", 0711) < 0) {
+        return -1;
+    }
+
     if (strcmp(binary_path, "") != 0 &&
         binary_path[0] == '.' &&
         chown(binary_path, user->pw_uid, user->pw_gid) < 0) {
@@ -243,6 +247,32 @@ static int apply_resource_limits(const job_spec_t *spec) {
     return 0;
 }
 
+static int redirect_output(void) {
+    int fd = open(
+        "output.log",
+        O_WRONLY | O_CREAT | O_TRUNC,
+        0644
+    );
+
+    if (fd < 0) {
+        return -1;
+    }
+
+    if (dup2(fd, STDOUT_FILENO) < 0) {
+        close(fd);
+        return -1;
+    }
+
+    if (dup2(fd, STDERR_FILENO) < 0) {
+        close(fd);
+        return -1;
+    }
+
+    close(fd);
+
+    return 0;
+}
+
 static void execute_child(
     int32_t job_id,
     const job_spec_t *spec,
@@ -264,6 +294,10 @@ static void execute_child(
     }
 
     if (drop_privileges(executable) < 0) {
+        _exit(126);
+    }
+
+    if (redirect_output() < 0) {
         _exit(126);
     }
 
@@ -346,6 +380,9 @@ int worker_start_job(
     }
 
     memset(process, 0, sizeof(*process));
+
+    process->output_fd = -1;
+    process->output_offset = 0;
 
     process->job_id = job_id;
 
