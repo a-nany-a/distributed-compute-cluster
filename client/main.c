@@ -140,6 +140,54 @@ int obtain_username(ClientConfig *config)
     }
 }
 
+static int establish_session(ClientConfig *config)
+{
+    char discovered_ip[64];
+    uint16_t discovered_port;
+
+    printf("[Client] Looking for scheduler via UDP discovery "
+           "(port %u)...\n", config->discovery_port);
+
+    if (discover_scheduler(config->discovery_port,
+                           discovered_ip,
+                           sizeof(discovered_ip),
+                           &discovered_port) == 0) {
+
+        snprintf(config->scheduler_ip,
+                 sizeof(config->scheduler_ip),
+                 "%s", discovered_ip);
+
+        config->scheduler_port = discovered_port;
+        config->has_fallback = true;
+    }
+    else if (config->has_fallback) {
+        printf("[Client] No discovery reply, using fallback "
+               "%s:%u\n",
+               config->scheduler_ip,
+               config->scheduler_port);
+    }
+    else {
+        fprintf(stderr, "[Client] Discovery failed. "
+                        "No fallback address provided.\n");
+        return -1;
+    }
+
+    int sock = connect_to_scheduler(
+        config->scheduler_ip,
+        config->scheduler_port
+    );
+
+    if (sock < 0)
+        return -1;
+
+    if (client_login(sock, config->username) < 0) {
+        close(sock);
+        return -1;
+    }
+
+    return sock;
+}
+
 int main(int argc, char *argv[])
 {
     ClientConfig config;
@@ -158,65 +206,47 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    /* 3. Discover scheduler or use fallback. */
-    char discovered_ip[64];
-    uint16_t discovered_port;
-
-    printf("[Client] Looking for scheduler via UDP discovery "
-           "(port %u)...\n", config.discovery_port);
-
-    if (discover_scheduler(config.discovery_port,
-                           discovered_ip,
-                           sizeof(discovered_ip),
-                           &discovered_port) == 0) {
-
-        snprintf(config.scheduler_ip,
-                 sizeof(config.scheduler_ip),
-                 "%s", discovered_ip);
-
-        config.scheduler_port = discovered_port;
-        config.has_fallback = true;
-    }
-    else if (config.has_fallback) {
-        printf("[Client] No discovery reply, using fallback "
-               "%s:%u\n",
-               config.scheduler_ip,
-               config.scheduler_port);
-    }
-    else {
-        fprintf(stderr,
-                "[Client] Discovery failed. "
-                "No fallback address provided.\n");
-        return 1;
-    }
-
-    /* 4. Establish TCP connection. */
-    int sock = connect_to_scheduler(
-        config.scheduler_ip,
-        config.scheduler_port
-    );
+    /* 3. Initial connection and login. */
+    int sock = establish_session(&config);
 
     if (sock < 0) {
-        fprintf(stderr,
-                "[Client] Could not connect to scheduler.\n");
-        return 1;
-    }
-
-    /* 5. Login. */
-    if (client_login(sock, config.username) < 0) {
-        close(sock);
+        fprintf(stderr, "[Client] Could not connect or log in.\n");
         return 1;
     }
 
     printf("Logged in as %s.\n", config.username);
-
-    /* 6. Start interactive command loop. */
     printf("[Client] Ready for commands.\n");
 
-    int result = run_command_loop(sock);
+    /* 4. Run client, reconnecting after disconnection. */
+    while (1) {
+        int result = run_command_loop(sock);
 
-    /* 7. Close connection. */
-    close(sock);
+        close(sock);
 
-    return result < 0 ? 1 : 0;
+        /* Normal exit: user entered quit or exit. */
+        if (result == 0)
+            break;
+
+        printf("\n[Client] Connection lost. "
+               "Attempting to reconnect...\n");
+
+        /* Retry until connection and login succeed. */
+        while (1) {
+            sleep(2);
+
+            sock = establish_session(&config);
+
+            if (sock >= 0)
+                break;
+
+            printf("[Client] Reconnection failed. "
+                   "Retrying in 2 seconds...\n");
+        }
+
+        printf("Logged in as %s.\n", config.username);
+        printf("[Client] Reconnected. Ready for commands.\n");
+    }
+
+    printf("[Client] Exiting.\n");
+    return 0;
 }
