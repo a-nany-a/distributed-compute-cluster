@@ -1,0 +1,12 @@
+SKIP: Section 13: repeated submission gives cache hit
+SKIP: Repeated submission gives cache hit
+SKIP: Changed executable triggers new transfer
+SKIP: Missing cached executable is retransferred
+SKIP: Cached Worker preferred when idle
+SKIP: Idle Worker preferred over busy cached Worker
+SKIP: LRU eviction behaves as expected
+SKIP: Migration resumes from checkpoint
+SKIP: Worker failure recovers from checkpoint
+
+Run completed: Fri Nov 13 13:49:59 IST 2026
+PASS: 11 | FAIL: 0 | SKIP: 8
