@@ -56,10 +56,12 @@ void handle_submit(conn_t *c, const uint8_t *p, uint32_t len);
 void handle_job_done(conn_t *c, const uint8_t *p, uint32_t len);
 void job_set_state(job_t *j, job_state_t s);
 
+
 /* ---- queue.c ---- */
-int  queue_push(job_t *j, bool force);   /* force: rescue/preempt/migrate */
+int  queue_push(job_t *j, bool force);   //force: rescue/preempt/migrate 
 void queue_remove(job_t *j);
 int  queue_count(void);
+int  queue_snapshot(job_t **out, int max);
 
 /* ---- sched_pass.c ---- */
 void sched_pass(void);
