@@ -1,4 +1,11 @@
-.vscode# macOS
+# Editor
+.vscode/
+
+# Build output and worker cache
+build/
+cache/
+
+# macOS
 .DS_Store
 
 # Compiled binaries
