@@ -228,5 +228,18 @@ int main(int argc, char **argv) {
         printf("[WORKER] Fallback scheduler: %s:%u\n", config.scheduler_ip, config.scheduler_port);
     }
 
+    worker_connection_t conn;
+
+    if (worker_connect(&config, &conn) < 0) {
+        return EXIT_FAILURE;
+    }
+
+    if (worker_register(&config, &conn) < 0) {
+        worker_disconnect(&conn);
+        return EXIT_FAILURE;
+    }
+
+    worker_disconnect(&conn);
+
     return EXIT_SUCCESS;
 }

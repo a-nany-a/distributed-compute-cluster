@@ -24,6 +24,11 @@ typedef struct {
 } worker_config_t;
 
 typedef struct {
+    int fd;
+    int32_t worker_id;
+} worker_connection_t;
+
+typedef struct {
     int32_t job_id;
     pid_t pid;
 
@@ -53,5 +58,17 @@ int worker_poll_job(worker_job_process_t *process);
 int worker_monitor_output(worker_job_process_t *process);
 
 void worker_close_output(worker_job_process_t *process);
+
+int worker_connect(
+    const worker_config_t *config,
+    worker_connection_t *conn
+);
+
+int worker_register(
+    const worker_config_t *config,
+    worker_connection_t *conn
+);
+
+void worker_disconnect(worker_connection_t *conn);
 
 #endif
