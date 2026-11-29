@@ -70,8 +70,13 @@ int  queue_snapshot(job_t **out, int max);
 // ---- sched_pass.c ----
 void sched_pass(void);
 
+// ---- preempt.c ----
+bool preempt_hold(job_t *j);             // true: skip this job for now
+bool try_preempt(job_t *j);              // prio-1 job found no worker
+
 // ---- migrate.c ----
 void handle_migrate(conn_t *c, const uint8_t *p, uint32_t len);
 void handle_checkpoint(conn_t *c, const uint8_t *p, uint32_t len);
+void job_checkpoint_summary(const job_t *j, char *buf, size_t n);  // for status
 
 #endif // SCHED_H

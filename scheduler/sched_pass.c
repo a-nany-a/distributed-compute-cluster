@@ -137,7 +137,9 @@ void sched_pass(void){
         if (j->state != JOB_QUEUED)
             continue;
 
-        //Sec 10 hold: TODO (M3) skip while the prio-1 job we yielded to hasn't started
+        //Sec 10: a preempted job waits until the prio-1 job that took its place starts
+        if (preempt_hold(j))
+            continue;
 
         //Sec 11: user over quota and someone else is waiting
         if (quota_should_skip(j))
@@ -153,8 +155,9 @@ void sched_pass(void){
             continue;
         }
 
-        //Step 4: no worker qualifies
-        //TODO (M3): if (j->spec.prio == 1 && try_preempt(j)) continue;
+        //Step 4: no worker qualifies; a priority 1 job tries preemption (Sec 10)
+        if (j->spec.prio == 1)
+            try_preempt(j);
         if (g_cfg.algo == ALGO_FIFO)
             break;                  // oldest job blocks everything behind it
     }
