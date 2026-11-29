@@ -178,6 +178,7 @@ void job_requeue(job_t *j)
     else
         job_set_state(j, JOB_QUEUED);
     j->worker_id    = -1;
+    j->migrating    = false;
     j->queued_since = time(NULL);       // aging restarts from now
     queue_push(j, true);
     sched_request();
@@ -185,7 +186,7 @@ void job_requeue(job_t *j)
 
 /*
  * Move a job to a terminal state, tell its owner, and run the hooks
- * that react to finished jobs (log followers, dependencies).
+ * that react to finished jobs (log followej->migrating    = false;rs, dependencies).
  */
 void job_finish(job_t *j, job_state_t final_state, const char *event_fmt, ...)
 {
@@ -195,6 +196,7 @@ void job_finish(job_t *j, job_state_t final_state, const char *event_fmt, ...)
         job_set_state(j, final_state);
     j->end_time = time(NULL);
     j->worker_id = -1;
+    j->migrating = false;
 
     char msg[512];
     va_list ap;
