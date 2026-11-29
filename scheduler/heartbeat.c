@@ -32,7 +32,7 @@ static int64_t now_ms(void)
 Send the same event once to every distinct user with a job
 running on this worker.
  */
-static void notify_worker_users(const worker_t *w, const char *msg)
+void notify_worker_users(const worker_t *w, const char *msg)
 {
     char sent[MAX_JOBS_PER_WORKER][MAX_USERNAME];
     int nsent = 0;
@@ -50,6 +50,17 @@ static void notify_worker_users(const worker_t *w, const char *msg)
         notify_user(j->user, "%s", msg);
         strcpy(sent[nsent++], j->user);
     }
+}
+
+void worker_mark_suspected(worker_t *w, const char *why)
+{
+    if (w->state == WORKER_SUSPECTED || w->state == WORKER_DEAD)
+        return;
+    worker_set_state(w, WORKER_SUSPECTED, why);
+    char msg[128];
+    snprintf(msg, sizeof(msg),
+             "[Event] WARNING: Worker %d SUSPECTED (%s).", w->id, why);
+    notify_worker_users(w, msg);
 }
 
 void handle_heartbeat(conn_t *c, const uint8_t *p, uint32_t len)
@@ -110,11 +121,7 @@ void heartbeat_check(void)
         if (missed >= DEAD_AFTER_MISSES) {
             worker_declare_dead(w, "3 missed heartbeats");
         } else if (missed >= SUSPECT_AFTER_MISSES && w->state == WORKER_ALIVE) {
-            worker_set_state(w, WORKER_SUSPECTED, "missed heartbeat");
-            char msg[128];
-            snprintf(msg, sizeof(msg),
-                     "[Event] WARNING: Worker %d SUSPECTED (missed heartbeat).", w->id);
-            notify_worker_users(w, msg);
+            worker_mark_suspected(w, "missed heartbeat");
         }
     }
 }

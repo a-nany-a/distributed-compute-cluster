@@ -49,6 +49,8 @@ void worker_set_state(worker_t *w, worker_state_t s, const char *why);
 void handle_heartbeat(conn_t *c, const uint8_t *p, uint32_t len);
 void heartbeat_check(void);              // once per second
 void worker_declare_dead(worker_t *w, const char *why);
+void worker_mark_suspected(worker_t *w, const char *why);          // + warns its users
+void notify_worker_users(const worker_t *w, const char *msg);      // one event per user
 
 // ---- jobs.c ----
 job_t *job_by_id(int32_t id);

@@ -91,6 +91,12 @@ void handle_drain(conn_t *c, const uint8_t *p, uint32_t len)
         return;
     worker_set_state(w, WORKER_DRAINING, "drain requested by worker");
     /* No new jobs: sched_pass only matches ALIVE workers. */
+
+    char msg[160];
+    snprintf(msg, sizeof(msg),
+             "[Event] WARNING: Worker %d DRAINING (finishing current jobs, accepting no new ones).",
+             w->id);
+    notify_worker_users(w, msg);
 }
 
 void workers_on_disconnect(conn_t *c)
@@ -100,11 +106,20 @@ void workers_on_disconnect(conn_t *c)
         return;
     w->conn = -1;
 
-    if (w->state == WORKER_DRAINING) {
+    if (w->state == WORKER_DEAD)
+        return;
+
+    if (w->state == WORKER_DRAINING && w->nrunning == 0) {
         /* Graceful exit: its jobs already finished, nothing to rescue. */
         worker_set_state(w, WORKER_DEAD, "drained and disconnected");
         return;
     }
-    if (w->state != WORKER_DEAD)
-        worker_declare_dead(w, "connection closed");
+
+    /*
+     * Unexpected drop (crash, kill -9, or a drain that died with jobs
+     * still running). Treat it like missed heartbeats: SUSPECTED now,
+     * and heartbeat_check() declares it DEAD ~6 s after its last
+     * heartbeat, which rescues its jobs.
+     */
+    worker_mark_suspected(w, "connection lost");
 }

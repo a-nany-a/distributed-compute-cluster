@@ -186,14 +186,20 @@ void job_requeue(job_t *j)
 
 /*
  * Move a job to a terminal state, tell its owner, and run the hooks
- * that react to finished jobs (log followej->migrating    = false;rs, dependencies).
+ * that react to finished jobs (log followers, dependencies).
  */
 void job_finish(job_t *j, job_state_t final_state, const char *event_fmt, ...)
 {
-    if (j->state == JOB_LOST)
+    if (j->state == JOB_LOST) {
         j->state = final_state;         // already logged by heartbeat.c
-    else
+    } else if (final_state == JOB_CANCELLED && j->kill_reason == KILL_CANCEL) {
+        // "RUNNING -> CANCELLED (kill sent ...)" was logged by job_send_kill
+        log_line("SCHEDULER", "Job %d kill confirmed by Worker %d, resources freed",
+                 j->id, j->worker_id);
+        j->state = final_state;
+    } else {
         job_set_state(j, final_state);
+    }
     j->end_time = time(NULL);
     j->worker_id = -1;
     j->migrating = false;
