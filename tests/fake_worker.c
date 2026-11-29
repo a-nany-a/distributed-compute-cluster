@@ -3,8 +3,13 @@
  * Registers, sends heartbeats every 2 s, and "runs" jobs:
  *   - binary containing "fail"  -> reports FAILED (exit code 1)
  *   - binary containing "long"  -> never finishes (for rescue tests)
+ *   - binary containing "ckpt"  -> never finishes, sends a checkpoint
+ *                                  "counter=N" every 2 s (migration tests)
  *   - anything else             -> reports COMPLETED after 2 s
  * MSG_KILL_JOB is answered at once with JOB_DONE carrying that reason.
+ * MSG_MIGRATE_JOB sends one last checkpoint, then JOB_DONE (KILL_MIGRATE).
+ * A checkpoint sent with JOB_ASSIGN is printed, and "ckpt" jobs resume
+ * counting from it.
  *
  * Build: gcc -Wall -Icommon -o build/fake_worker tests/fake_worker.c
  * Run:   ./build/fake_worker 127.0.0.1 8080 4 2048 0
@@ -85,6 +90,18 @@ static void send_done(int fd, int32_t id, int ok, int reason, const char *diag)
     send_msg(fd, MSG_JOB_DONE, &d, sizeof(d));
 }
 
+// Sends "counter=N" as this job's checkpoint
+static void send_ckpt(int fd, int32_t id, int counter)
+{
+    char state[64];
+    int n = snprintf(state, sizeof(state), "counter=%d", counter);
+    uint8_t buf[sizeof(p_checkpoint_t) + 64];
+    p_checkpoint_t cp = { id, 0, (uint32_t)n };
+    memcpy(buf, &cp, sizeof(cp));
+    memcpy(buf + sizeof(cp), state, (size_t)n);
+    send_msg(fd, MSG_CHECKPOINT_DATA, buf, (uint32_t)(sizeof(cp) + (size_t)n));
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 6) {
@@ -122,6 +139,9 @@ int main(int argc, char **argv)
     int32_t ids[MAXJ];
     time_t finish_at[MAXJ];     // 0 = never
     int fail[MAXJ];
+    int ckpt[MAXJ];             // 1 = sends checkpoints
+    int counter[MAXJ];          // the "progress" a ckpt job saves
+    int last_assigned = -1;     // slot of the most recent JOB_ASSIGN
     int njobs = 0;
     time_t next_hb = 0;
 
@@ -131,6 +151,12 @@ int main(int argc, char **argv)
             p_heartbeat_t hb = { 5, njobs, 0, 0 };
             send_msg(fd, MSG_HEARTBEAT, &hb, sizeof(hb));
             next_hb = now + HEARTBEAT_INTERVAL_S;
+            for (int i = 0; i < njobs; i++) {
+                if (!ckpt[i])
+                    continue;
+                counter[i] += 2;
+                send_ckpt(fd, ids[i], counter[i]);
+            }
         }
         for (int i = 0; i < njobs; i++) {
             if (finish_at[i] && now >= finish_at[i]) {
@@ -139,6 +165,7 @@ int main(int argc, char **argv)
                 send_done(fd, ids[i], !fail[i], KILL_NONE,
                           fail[i] ? "Exited with code 1" : "");
                 ids[i] = ids[--njobs]; finish_at[i] = finish_at[njobs];
+                ckpt[i] = ckpt[njobs]; counter[i] = counter[njobs];
                 fail[i] = fail[njobs]; i--;
             }
         }
@@ -156,6 +183,11 @@ int main(int argc, char **argv)
             ids[njobs] = ja.job_id;
             fail[njobs] = strstr(ja.spec.binary, "fail") != NULL;
             finish_at[njobs] = strstr(ja.spec.binary, "long") ? 0 : now + 2;
+            ckpt[njobs] = strstr(ja.spec.binary, "ckpt") != NULL;
+            counter[njobs] = 0;
+            if (ckpt[njobs])
+                finish_at[njobs] = 0;       // ckpt jobs never finish on their own
+            last_assigned = njobs;
             njobs++;
             printf("[FAKE WORKER %d] Job %d ASSIGNED (%s, attempt %d)\n",
                    ack.worker_id, ja.job_id, ja.spec.binary, ja.attempt);
@@ -169,9 +201,33 @@ int main(int argc, char **argv)
                     send_done(fd, k.job_id, 0, k.reason, "Killed by scheduler");
                     ids[i] = ids[--njobs]; finish_at[i] = finish_at[njobs];
                     fail[i] = fail[njobs];
+                    ckpt[i] = ckpt[njobs]; counter[i] = counter[njobs];
                     break;
                 }
             }
+        } else if (type == MSG_MIGRATE_JOB) {
+            p_job_ref_t m;
+            memcpy(&m, p, sizeof(m));
+            for (int i = 0; i < njobs; i++) {
+                if (ids[i] == m.job_id) {
+                    printf("[FAKE WORKER %d] Job %d migrating away at counter=%d\n",
+                           ack.worker_id, m.job_id, counter[i]);
+                    if (ckpt[i])
+                        send_ckpt(fd, ids[i], counter[i]);   // final checkpoint (SIGTERM)
+                    send_done(fd, m.job_id, 0, KILL_MIGRATE, "Migrated");
+                    ids[i] = ids[--njobs]; finish_at[i] = finish_at[njobs];
+                    fail[i] = fail[njobs];
+                    ckpt[i] = ckpt[njobs]; counter[i] = counter[njobs];
+                    break;
+                }
+            }
+        } else if (type == MSG_CHECKPOINT_DATA) {
+            p_checkpoint_t cp;
+            memcpy(&cp, p, sizeof(cp));
+            printf("[FAKE WORKER %d] Job %d received checkpoint #%u: %.*s\n",
+                   ack.worker_id, cp.job_id, cp.seq, (int)cp.size, (char *)p + sizeof(cp));
+            if (last_assigned >= 0 && last_assigned < njobs && ids[last_assigned] == cp.job_id)
+                sscanf((char *)p + sizeof(cp), "counter=%d", &counter[last_assigned]);
         } else {
             printf("[FAKE WORKER %d] Got message type %u\n", ack.worker_id, type);
         }
