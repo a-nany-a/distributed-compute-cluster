@@ -167,13 +167,12 @@ static bool parse_args(
     return cores_set && ram_set;
 }
 
-static void warn_if_running_as_root(void) {
-    if (geteuid() == 0) {
+static void warn_if_not_running_as_root(void)
+{
+    if (geteuid() != 0) {
         fprintf(stderr,
-            "[WORKER] Warning: Worker is running as root.\n"
-            "[WORKER] Running untrusted jobs with root privileges is unsafe.\n"
-            "[WORKER] Consider running the worker as a dedicated "
-            "unprivileged user.\n"
+            "[WORKER] Warning: Running without root privileges.\n"
+            "[WORKER] Jobs will run without privilege dropping.\n"
         );
     }
 }
@@ -261,8 +260,8 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    warn_if_running_as_root();
-    
+    warn_if_not_running_as_root();
+        
     long available_cores = get_available_cores();
 
     if (available_cores <= 0) {

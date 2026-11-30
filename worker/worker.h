@@ -45,6 +45,8 @@ typedef struct {
 
     int output_fd;
     off_t output_offset;
+
+    bool workdir_created;
 } worker_job_process_t;
 
 typedef struct {
@@ -66,7 +68,10 @@ int worker_start_job(
 
 int worker_poll_job(worker_job_process_t *process);
 
-int worker_monitor_output(worker_job_process_t *process);
+int worker_monitor_output(
+    worker_connection_t *conn,
+    worker_job_process_t *process
+);
 
 void worker_close_output(worker_job_process_t *process);
 
@@ -109,6 +114,10 @@ int worker_handle_assignment(
 int worker_check_jobs(
     worker_connection_t *conn,
     worker_job_table_t *jobs
+);
+
+int worker_cleanup_job(
+    worker_job_process_t *process
 );
 
 #endif

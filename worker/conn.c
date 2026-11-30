@@ -14,6 +14,7 @@
 #include <netdb.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
+#include <fcntl.h>
 
 static int connect_tcp(const char *ip, uint16_t port)
 {
@@ -34,15 +35,13 @@ static int connect_tcp(const char *ip, uint16_t port)
     );
 
     if (status != 0) {
-        fprintf(stderr, "getaddrinfo: %s\n",
-                gai_strerror(status));
+        fprintf(stderr, "getaddrinfo: %s\n", gai_strerror(status));
         return -1;
     }
 
     int fd = -1;
 
-    for (struct addrinfo *p = results; p != NULL;
-         p = p->ai_next) {
+    for (struct addrinfo *p = results; p != NULL; p = p->ai_next) {
 
         fd = socket(
             p->ai_family,
@@ -52,6 +51,12 @@ static int connect_tcp(const char *ip, uint16_t port)
 
         if (fd < 0)
             continue;
+
+        if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+          close(fd);
+          fd = -1;
+          continue;
+        }
 
         if (connect(fd, p->ai_addr, p->ai_addrlen) == 0)
             break;

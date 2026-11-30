@@ -1,7 +1,3 @@
-#define _POSIX_C_SOURCE 200809L
-
-#include "worker.h"
-
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -16,8 +12,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <limits.h>
+#define _DEFAULT_SOURCE
+#define _POSIX_C_SOURCE 200809L
+
+#include "worker.h"
 
 #define MB_TO_BYTES (1024ULL * 1024ULL)
+#define _DARWIN_C_SOURCE
 
 static int copy_binary(
     const char *source,
@@ -116,10 +117,6 @@ static int setup_workdir(
         return -1;
     }
 
-    if (mkdir(workdir, 0700) < 0) {
-        return -1;
-    }
-
     if (chdir(workdir) < 0) {
         return -1;
     }
@@ -185,13 +182,17 @@ static int drop_privileges(
         return -1;
     }
 
-    if (chmod(".", 0711) < 0) {
+    if (chmod(".", 0700) < 0) {
         return -1;
     }
 
     if (strcmp(binary_path, "") != 0 &&
         binary_path[0] == '.' &&
         chown(binary_path, user->pw_uid, user->pw_gid) < 0) {
+        return -1;
+    }
+
+    if (setgroups(0, NULL) < 0) {
         return -1;
     }
 
@@ -403,9 +404,21 @@ int worker_start_job(
     process->deadline = process->started_at;
     process->deadline.tv_sec += spec->time_sec;
 
+    if (mkdir(process->workdir, 0700) < 0) {
+        return -1;
+    }
+
+    process->workdir_created = true;
+
     pid_t pid = fork();
 
     if (pid < 0) {
+        int saved_errno = errno;
+
+        rmdir(process->workdir);
+        process->workdir_created = false;
+
+        errno = saved_errno;
         return -1;
     }
 
@@ -475,4 +488,34 @@ int worker_poll_job(worker_job_process_t *process) {
     process->finished = true;
 
     return 1;
+}
+
+int worker_cleanup_job(
+    worker_job_process_t *process
+)
+{
+    if (process == NULL || !process->finished || !process->workdir_created) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    worker_close_output(process);
+
+    char path[128];
+
+    if (snprintf(path, sizeof(path), "%s/output.log", process->workdir) >= (int)sizeof(path)) {
+
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    if (unlink(path) < 0 && errno != ENOENT)
+        return -1;
+
+    if (rmdir(process->workdir) < 0)
+        return -1;
+
+    process->workdir_created = false;
+
+    return 0;
 }

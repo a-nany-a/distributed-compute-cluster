@@ -202,15 +202,22 @@ int worker_check_jobs(
         if (status < 0)
             return -1;
 
+        if (worker_monitor_output(conn, process) < 0)
+            return -1;
+
         if (status == 0)
             continue;
 
         if (report_job_done(conn, process) < 0)
             return -1;
 
+        if (worker_cleanup_job(process) < 0) {
+            log_line("WORKER", "Cleanup failed for Job %d: %s", process->job_id, strerror(errno));
+}
         int32_t job_id = process->job_id;
 
-        worker_jobs_remove(jobs, job_id);
+        if (worker_jobs_remove(jobs, job_id) < 0)
+            return -1;
     }
 
     return 0;
