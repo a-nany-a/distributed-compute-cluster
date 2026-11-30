@@ -1,11 +1,10 @@
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <signal.h>
 
-#define CHECKPOINT_FILE "counter.checkpoint"
-
-static volatile sig_atomic_t stop_requested = 0;
+static volatile sig_atomic_t stop_requested;
 
 static void handle_signal(int signal_number)
 {
@@ -13,73 +12,76 @@ static void handle_signal(int signal_number)
     stop_requested = 1;
 }
 
-static int load_checkpoint(void)
+static int load_checkpoint(const char *state, int *count)
 {
-    FILE *file = fopen(CHECKPOINT_FILE, "r");
+    FILE *file = fopen(state, "r");
+    if (!file)
+        return errno == ENOENT ? 0 : -1;
 
-    if (file == NULL)
-        return 0;
-
-    int count = 0;
-
-    if (fscanf(file, "%d", &count) != 1)
-        count = 0;
-
-    fclose(file);
-    return count;
+    int scanned = fscanf(file, "%d", count);
+    int result = fclose(file);
+    if (scanned != 1) {
+        errno = EINVAL;
+        return -1;
+    }
+    return result;
 }
 
-static int save_checkpoint(int count)
+static int save_checkpoint(const char *state, const char *temporary, int count)
 {
-    FILE *file = fopen(CHECKPOINT_FILE, "w");
-
-    if (file == NULL)
+    FILE *file = fopen(temporary, "w");
+    if (!file)
         return -1;
 
-    fprintf(file, "%d\n", count);
-
-    if (fclose(file) != 0)
+    int written = fprintf(file, "%d\n", count);
+    int closed = fclose(file);
+    if (written < 0 || closed < 0)
         return -1;
-
-    return 0;
+    return rename(temporary, state);
 }
 
 int main(void)
 {
+    const char *directory = getenv("OSN_CHECKPOINT_DIR");
+    if (!directory || !*directory) {
+        fprintf(stderr, "OSN_CHECKPOINT_DIR is required\n");
+        return 1;
+    }
+
+    char state[4096], temporary[4096];
+    int n = snprintf(state, sizeof(state), "%s/state", directory);
+    int m = snprintf(temporary, sizeof(temporary), "%s/state.tmp", directory);
+    if (n < 0 || (size_t)n >= sizeof(state) ||
+        m < 0 || (size_t)m >= sizeof(temporary)) {
+        fprintf(stderr, "Checkpoint path is too long\n");
+        return 1;
+    }
+
     signal(SIGTERM, handle_signal);
     signal(SIGINT, handle_signal);
 
-    int count = load_checkpoint();
-
-    printf("Checkpoint counter started. PID: %d\n", getpid());
+    int count = 0;
+    if (load_checkpoint(state, &count) < 0) {
+        perror("Loading checkpoint");
+        return 1;
+    }
     printf("Resuming from count: %d\n", count);
     fflush(stdout);
 
     while (!stop_requested) {
-        count++;
-
-        printf("Counter: %d\n", count);
+        printf("Counter: %d\n", ++count);
         fflush(stdout);
-
-        if (count % 5 == 0) {
-            if (save_checkpoint(count) < 0) {
-                perror("Saving checkpoint");
-                return 1;
-            }
-
-            printf("Checkpoint saved: %d\n", count);
-            fflush(stdout);
+        if (count % 5 == 0 && save_checkpoint(state, temporary, count) < 0) {
+            perror("Saving checkpoint");
+            return 1;
         }
-
         sleep(1);
     }
 
-    printf("Stopping. Saving final checkpoint: %d\n", count);
-
-    if (save_checkpoint(count) < 0) {
+    if (save_checkpoint(state, temporary, count) < 0) {
         perror("Saving final checkpoint");
         return 1;
     }
-
+    printf("Saved final checkpoint: %d\n", count);
     return 0;
 }

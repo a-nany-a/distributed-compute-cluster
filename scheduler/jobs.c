@@ -81,60 +81,73 @@ void handle_submit(conn_t *c, const uint8_t *p, uint32_t len)
         return;
     }
 
-    // 4. Capacity checks: reject BEFORE creating anything
-    if (queue_count() >= QUEUE_CAPACITY) {
-        submit_reply(c, RES_QUEUE_FULL, 0, JOB_QUEUED, "Queue is full");
-        log_line("SCHEDULER", "Submit from %s rejected: QUEUE_FULL", c->user);
+    job_t *job = NULL;
+    char reason[256] = "";
+    result_t result = job_enqueue_new(spec, c->user, conn_index(c), 0, 0,
+                                      &job, reason, sizeof(reason));
+    if (result != RES_OK) {
+        submit_reply(c, result, 0, JOB_QUEUED, reason);
+        if (result == RES_QUEUE_FULL)
+            log_line("SCHEDULER", "Submit from %s rejected: QUEUE_FULL", c->user);
         return;
+    }
+    submit_reply(c, RES_OK, job->id, job->state, "");
+    deps_check_waiting(job);
+}
+
+/* Admit an ordinary submit or a cron run using the same queue and sequence. */
+result_t job_enqueue_new(const job_spec_t *spec, const char *user, int owner_conn,
+                         int32_t cron_id, int32_t cron_run, job_t **out,
+                         char *reason, size_t reason_size)
+{
+    if (queue_count() >= QUEUE_CAPACITY) {
+        snprintf(reason, reason_size, "Queue is full");
+        return RES_QUEUE_FULL;
     }
     if (g_last_job_id >= MAX_JOBS) {
-        submit_reply(c, RES_ERROR, 0, JOB_QUEUED, "Job table full");
-        return;
+        snprintf(reason, reason_size, "Job table full");
+        return RES_ERROR;
     }
 
-    // 5. Create the job
     job_t *j = calloc(1, sizeof(*j));
     if (!j) {
-        submit_reply(c, RES_ERROR, 0, JOB_QUEUED, "Out of memory");
-        return;
+        snprintf(reason, reason_size, "Out of memory");
+        return RES_ERROR;
     }
     time_t now = time(NULL);
     j->id           = g_last_job_id + 1;
-    snprintf(j->user, sizeof(j->user), "%s", c->user);
-    j->owner_conn   = conn_index(c);
+    snprintf(j->user, sizeof(j->user), "%s", user);
+    j->owner_conn   = owner_conn;
     j->spec         = *spec;
     j->state        = JOB_QUEUED;
-    j->submit_seq   = ++g_submit_seq;
     j->submit_time  = now;
     j->queued_since = now;
     j->eff_prio     = spec->prio;
     j->worker_id    = -1;
     j->attempt      = 1;
+    j->cron_id      = cron_id;
+    j->cron_run     = cron_run;
 
-    // 6. Executable caching prep (Sec 13, worker teammate)
-    cache_prepare_job(j);
-
-    // 7. Dependencies (Sec 8, Ananya): may set state to WAITING
-    char dep_err[256] = "";
-    if (deps_on_submit(j, dep_err, sizeof(dep_err)) < 0) {
-        submit_reply(c, RES_BAD_DEP, 0, JOB_QUEUED,
-                     dep_err[0] ? dep_err : "Invalid dependency");
+    if (deps_on_submit(j, reason, reason_size) < 0) {
         free(j);
-        return;
+        return RES_BAD_DEP;
+    }
+    cache_prepare_job(j);
+    if (j->state == JOB_QUEUED && queue_push(j, false) < 0) {
+        snprintf(reason, reason_size, "Could not add job to the queue");
+        free(j);
+        return RES_ERROR;
     }
 
-    // 8. Commit it to the table, then the queue
+    j->submit_seq = ++g_submit_seq;
     g_jobs[j->id] = j;
     g_last_job_id = j->id;
-    if (j->state == JOB_QUEUED)
-        queue_push(j, false);       // cannot fail: checked in step 4
-
-    // 9. Reply, log, schedule
-    submit_reply(c, RES_OK, j->id, j->state, "");
+    *out = j;
     log_line("SCHEDULER", "Job %d SUBMITTED by %s (%s, %d cores, %dMB, prio %d)%s",
              j->id, j->user, spec->binary, spec->cores, spec->ram_mb, spec->prio,
              j->state == JOB_WAITING ? " -> WAITING" : "");
     sched_request();
+    return RES_OK;
 }
 
 // ------------------------------------------------------------------

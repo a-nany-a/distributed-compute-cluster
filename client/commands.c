@@ -349,7 +349,8 @@ static int handle_server_message(int sock)
                        response.result);
 
                 if (response.job_id > 0)
-                    printf(", Job ID: %d", response.job_id);
+                    printf(", Job ID: %d (%s)", response.job_id,
+                           job_state_str((job_state_t)response.initial_state));
 
                 if (response.cron_id > 0)
                     printf(", Cron ID: %d", response.cron_id);
@@ -413,7 +414,14 @@ static int handle_server_message(int sock)
             p_job_ref_t response;
             memcpy(&response, payload, sizeof(response));
 
-            printf("\n-- Job %d finished --\n", response.job_id);
+            /* An optional result after the reference means the follow failed.
+               Its error text arrives in MSG_REPLY. */
+            p_result_t follow_result = { RES_OK };
+            if (len >= sizeof(response) + sizeof(follow_result))
+                memcpy(&follow_result, (char *)payload + sizeof(response),
+                       sizeof(follow_result));
+            if (follow_result.result == RES_OK)
+                printf("\n-- Job %d finished --\n", response.job_id);
 
             /* Notify the main thread; it owns the follow-state variables. */
             atomic_store(&completed_log_job, response.job_id);
@@ -610,6 +618,7 @@ static int process_command(int sock, char *line)
 
             printf("[Client] Following logs for job %d. "
                    "Press Ctrl+C to stop.\n", job_id);
+            fflush(stdout);
         }
         else {
             if (send_job_request(sock, type, job_id) < 0)
@@ -677,7 +686,8 @@ int run_command_loop(int sock)
             follow_active = 0;
             active_follow_job = -1;
             stop_follow_requested = 0;
-            /* The prompt was already printed after the logs -f command. */
+            printf("osn> ");
+            fflush(stdout);
         }
 
         /* Ctrl+C while following logs: unsubscribe. */
@@ -706,7 +716,8 @@ int run_command_loop(int sock)
 
         fd_set readfds;
         FD_ZERO(&readfds);
-        FD_SET(STDIN_FILENO, &readfds);
+        if (!follow_active)
+            FD_SET(STDIN_FILENO, &readfds);
 
         struct timeval timeout;
         timeout.tv_sec = 0;
@@ -754,7 +765,7 @@ int run_command_loop(int sock)
             break;
         }
 
-        if (!atomic_load(&scheduler_disconnected)) {
+        if (!follow_active && !atomic_load(&scheduler_disconnected)) {
             printf("osn> ");
             fflush(stdout);
         }

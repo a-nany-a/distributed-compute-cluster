@@ -1,19 +1,14 @@
 #include <stdio.h>
-#include <unistd.h>
 
-#ifndef PROGRAM_NAME
-#define PROGRAM_NAME "A"
+#ifndef PROGRAM_VARIANT
+#define PROGRAM_VARIANT 'A'
 #endif
+
+/* Keep all three executables around 0.7 MiB with distinct contents. */
+static const volatile unsigned char payload[680 * 1024] = { PROGRAM_VARIANT };
 
 int main(void)
 {
-    printf("Eviction test %s started. PID: %d\n",
-           PROGRAM_NAME, getpid());
-    fflush(stdout);
-
-    while (1) {
-        sleep(1);
-    }
-
+    printf("Eviction test %c\n", payload[0]);
     return 0;
 }
