@@ -240,6 +240,12 @@ static int worker_event_loop(
                             log_line(tag, "Job assignment failed.");
                         }
                         break;
+                    
+                    case MSG_KILL_JOB:
+                        if (worker_handle_kill(jobs, payload, len) < 0) {
+                            log_line(tag, "Failed to handle kill request.");
+                        }
+                        break;
 
                     default:
                         log_line(tag, "Unhandled message type %u", type);

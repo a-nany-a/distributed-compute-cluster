@@ -140,4 +140,21 @@ int worker_check_memory(
     worker_job_process_t *process
 );
 
+void worker_diagnose_job(
+    const worker_job_process_t *process,
+    char *buffer,
+    size_t size
+);
+
+int worker_terminate_job(
+    worker_job_process_t *process,
+    kill_reason_t reason
+);
+
+int worker_handle_kill(
+    worker_job_table_t *jobs,
+    const void *payload,
+    uint32_t len
+);
+
 #endif

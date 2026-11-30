@@ -229,3 +229,35 @@ int worker_check_jobs(
 
     return 0;
 }
+
+int worker_handle_kill(
+    worker_job_table_t *jobs,
+    const void *payload,
+    uint32_t len
+)
+{
+    if (len != sizeof(p_kill_job_t)) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    p_kill_job_t request;
+
+    memcpy(&request, payload, sizeof(request));
+
+    if (request.reason != KILL_CANCEL &&
+        request.reason != KILL_PREEMPT) {
+
+        errno = EINVAL;
+        return -1;
+    }
+
+    worker_job_process_t *process = worker_jobs_find(jobs, request.job_id);
+
+    if (process == NULL) {
+        errno = ENOENT;
+        return -1;
+    }
+
+    return worker_terminate_job(process, (kill_reason_t)request.reason);
+}

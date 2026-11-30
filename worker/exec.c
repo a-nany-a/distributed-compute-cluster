@@ -526,3 +526,50 @@ int worker_cleanup_job(
 
     return 0;
 }
+
+int worker_terminate_job(
+    worker_job_process_t *process,
+    kill_reason_t reason
+)
+{
+    if (process == NULL || process->pid <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (process->finished)
+        return 0;
+
+    if (reason != KILL_CANCEL &&
+        reason != KILL_PREEMPT) {
+
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (process->kill_reason != KILL_NONE)
+        return 0;
+
+    int status = worker_poll_job(process);
+
+    if (status < 0)
+        return -1;
+
+    if (status == 1)
+        return 0;
+
+    if (process->kill_reason != KILL_NONE)
+        return 0;
+
+    if (kill(process->pid, SIGKILL) < 0) {
+
+        if (errno == ESRCH)
+            return 0;
+
+        return -1;
+    }
+
+    process->kill_reason = reason;
+
+    return 0;
+}
