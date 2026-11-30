@@ -194,6 +194,16 @@ static int worker_event_loop(
 
     log_line(tag, "Worker event loop started.");
 
+    struct timespec last_heartbeat;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &last_heartbeat) < 0) {
+        return -1;
+    }
+
+    if (worker_send_heartbeat(conn) < 0) {
+        return -1;
+    }
+
     while (1) {
 
         int ready = poll(&pfd, 1, OUTPUT_POLL_MS);
@@ -248,6 +258,24 @@ static int worker_event_loop(
         if (worker_check_jobs(conn, jobs) < 0) {
             log_line(tag, "Failed to monitor jobs.");
             return -1;
+        }
+
+        struct timespec now;
+
+        if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
+            return -1;
+        }
+
+        double elapsed = (now.tv_sec - last_heartbeat.tv_sec) + (now.tv_nsec - last_heartbeat.tv_nsec) / 1e9;
+
+        if (elapsed >= HEARTBEAT_INTERVAL_S) {
+
+            if (worker_send_heartbeat(conn) < 0) {
+                log_line(tag, "Failed to send heartbeat.");
+                return -1;
+            }
+
+            last_heartbeat = now;
         }
     }
 }

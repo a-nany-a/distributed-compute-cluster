@@ -1,3 +1,5 @@
+#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
 #include "worker.h"
@@ -191,4 +193,46 @@ void worker_disconnect(worker_connection_t *conn) {
     }
 
     conn->worker_id = -1;
+}
+
+static int get_cpu_load(void)
+{
+    double load;
+
+    if (getloadavg(&load, 1) != 1)
+        return 0;
+
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+
+    if (cores <= 0)
+        return 0;
+
+    double percentage = (load / cores) * 100.0;
+
+    if (percentage > 100.0)
+        percentage = 100.0;
+
+    if (percentage < 0.0)
+        percentage = 0.0;
+
+    return (int)percentage;
+}
+
+int worker_send_heartbeat(worker_connection_t *conn)
+{
+    if (conn->fd < 0)
+        return -1;
+
+    p_heartbeat_t heartbeat = {0};
+
+    heartbeat.cpu_load_pct = get_cpu_load();
+    heartbeat.njobs = 0;
+    heartbeat.draining = 0;
+
+    return send_msg(
+        conn->fd,
+        MSG_HEARTBEAT,
+        &heartbeat,
+        sizeof(heartbeat)
+    );
 }

@@ -120,4 +120,6 @@ int worker_cleanup_job(
     worker_job_process_t *process
 );
 
+int worker_send_heartbeat(worker_connection_t *conn);
+
 #endif
