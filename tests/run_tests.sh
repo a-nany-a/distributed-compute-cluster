@@ -7,13 +7,14 @@ set -eu
 
 TEST_DIR="tests"
 CC="${CC:-gcc}"
-REPORT="$TEST_DIR/test-results.txt"
+TEST_BUILD="build/tests"
+REPORT="$TEST_BUILD/test-results.txt"
 
 PASS=0
 FAIL=0
 SKIP=0
 
-mkdir -p "$TEST_DIR"
+mkdir -p "$TEST_BUILD"
 
 echo "========================================"
 echo " OSN Project Zenith - Test Runner"
@@ -28,7 +29,7 @@ compile_test() {
     printf "Compiling %-25s ... " "$source"
 
     if "$CC" -Wall -Wextra -std=c11 "$@" \
-        "$TEST_DIR/$source" -o "$TEST_DIR/$output"; then
+        "$TEST_DIR/$source" -o "$TEST_BUILD/$output"; then
         echo "PASS"
         PASS=$((PASS + 1))
     else
@@ -51,7 +52,7 @@ printf "Compiling %-25s ... " "test_sigpipe.c"
 
 if "$CC" -Wall -Wextra -std=c11 -pthread \
     "$TEST_DIR/test_sigpipe.c" common/net.c \
-    -o "$TEST_DIR/test_sigpipe"; then
+    -o "$TEST_BUILD/test_sigpipe"; then
     echo "PASS"
     PASS=$((PASS + 1))
 else
@@ -60,10 +61,14 @@ else
 fi
 
 echo
-echo "=== Checking eviction binaries ==="
+echo "=== Building local eviction binaries ==="
 
 for name in A B C; do
-    file="$TEST_DIR/eviction_$name"
+    compile_test eviction_test.c "eviction_$name" "-DPROGRAM_VARIANT='$name'"
+done
+
+for name in A B C; do
+    file="$TEST_BUILD/eviction_$name"
 
     if [ ! -f "$file" ]; then
         echo "FAIL: $file is missing"
@@ -88,12 +93,12 @@ done
 
 # Check that the three eviction binaries have distinct hashes.
 if command -v shasum >/dev/null 2>&1; then
-    hashes=$(shasum -a 1 "$TEST_DIR"/eviction_A \
-        "$TEST_DIR"/eviction_B "$TEST_DIR"/eviction_C |
+    hashes=$(shasum -a 1 "$TEST_BUILD"/eviction_A \
+        "$TEST_BUILD"/eviction_B "$TEST_BUILD"/eviction_C |
         awk '{print $1}' | sort -u | wc -l | tr -d ' ')
 elif command -v sha1sum >/dev/null 2>&1; then
-    hashes=$(sha1sum "$TEST_DIR"/eviction_A \
-        "$TEST_DIR"/eviction_B "$TEST_DIR"/eviction_C |
+    hashes=$(sha1sum "$TEST_BUILD"/eviction_A \
+        "$TEST_BUILD"/eviction_B "$TEST_BUILD"/eviction_C |
         awk '{print $1}' | sort -u | wc -l | tr -d ' ')
 else
     hashes=0
@@ -110,8 +115,8 @@ fi
 echo
 echo "=== SIGPIPE test ==="
 
-if [ -x "$TEST_DIR/test_sigpipe" ]; then
-    if "$TEST_DIR/test_sigpipe"; then
+if [ -x "$TEST_BUILD/test_sigpipe" ]; then
+    if "$TEST_BUILD/test_sigpipe"; then
         PASS=$((PASS + 1))
     else
         echo "FAIL: SIGPIPE test"
@@ -120,6 +125,14 @@ if [ -x "$TEST_DIR/test_sigpipe" ]; then
 else
     echo "SKIP: SIGPIPE test was not compiled"
     SKIP=$((SKIP + 1))
+fi
+
+echo
+echo "=== Teammate B loopback checks ==="
+if make scheduler client && python3 "$TEST_DIR/test_teammate_b.py"; then
+    PASS=$((PASS + 1))
+else
+    FAIL=$((FAIL + 1))
 fi
 
 # Record manual integration test results.
@@ -183,3 +196,5 @@ echo "SKIP: $SKIP"
 
 echo
 echo "Results appended to $REPORT"
+
+[ "$FAIL" -eq 0 ]

@@ -73,7 +73,7 @@ typedef enum {
     MSG_LOGS_FOLLOW      = 207, /* C->S  p_job_ref_t (-f)                  */
     MSG_LOGS_UNFOLLOW    = 208, /* C->S  p_job_ref_t (Ctrl+C in -f)        */
     MSG_LOG_CHUNK        = 209, /* S->C  p_output_t + bytes                */
-    MSG_LOG_END          = 210, /* S->C  p_job_ref_t (print footer)        */
+    MSG_LOG_END          = 210, /* S->C  p_job_ref_t + optional p_result_t on follow error */
     MSG_CANCEL           = 211, /* C->S  p_job_ref_t                       */
     MSG_MIGRATE          = 212, /* C->S  p_job_ref_t                       */
     MSG_CRONS            = 213, /* C->S  no payload                        */

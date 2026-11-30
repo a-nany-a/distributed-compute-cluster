@@ -140,10 +140,12 @@ int obtain_username(ClientConfig *config)
     }
 }
 
-static int establish_session(ClientConfig *config)
+static int establish_session(const ClientConfig *config)
 {
     char discovered_ip[64];
     uint16_t discovered_port;
+    const char *target_ip = config->scheduler_ip;
+    uint16_t target_port = config->scheduler_port;
 
     printf("[Client] Looking for scheduler via UDP discovery "
            "(port %u)...\n", config->discovery_port);
@@ -153,12 +155,8 @@ static int establish_session(ClientConfig *config)
                            sizeof(discovered_ip),
                            &discovered_port) == 0) {
 
-        snprintf(config->scheduler_ip,
-                 sizeof(config->scheduler_ip),
-                 "%s", discovered_ip);
-
-        config->scheduler_port = discovered_port;
-        config->has_fallback = true;
+        target_ip = discovered_ip;
+        target_port = discovered_port;
     }
     else if (config->has_fallback) {
         printf("[Client] No discovery reply, using fallback "
@@ -172,10 +170,7 @@ static int establish_session(ClientConfig *config)
         return -1;
     }
 
-    int sock = connect_to_scheduler(
-        config->scheduler_ip,
-        config->scheduler_port
-    );
+    int sock = connect_to_scheduler(target_ip, target_port);
 
     if (sock < 0)
         return -1;
