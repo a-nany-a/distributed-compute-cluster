@@ -44,6 +44,7 @@ worker_t *choose_worker(job_t *j, worker_t **cands, int n);
 /* Resolve j->spec.depends_on into j->deps. Return 0 ok, -1 bad dep (err filled).
  * Sets j->state = JOB_WAITING if any dependency is not yet COMPLETED. */
 int  deps_on_submit(job_t *j, char *err, size_t errlen);
+void deps_check_waiting(job_t *j);        /* resolve an already-terminal dependency */
 void on_job_terminal(job_t *j);           /* cascade / release waiters  */
 
 /* ---- quota.c (B) : Sec 11 ---- */
@@ -51,6 +52,10 @@ void quota_pass_begin(void);              /* reset once-per-pass logging */
 bool quota_should_skip(job_t *j);
 
 /* ---- cron.c (B) : Sec 12 ---- */
+/* Shared admission in jobs.c so cron runs also work without a client socket. */
+result_t job_enqueue_new(const job_spec_t *spec, const char *user, int owner_conn,
+                         int32_t cron_id, int32_t cron_run, job_t **out,
+                         char *reason, size_t reason_size);
 void cron_on_submit(conn_t *c, const job_spec_t *spec);  /* -every given */
 void cron_tick(void);                                    /* once/second */
 void handle_crons(conn_t *c, const uint8_t *p, uint32_t len);
