@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "worker.h"
+#include "cache.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -376,6 +377,13 @@ int main(int argc, char **argv) {
         printf("[WORKER] Fallback scheduler: %s:%u\n", config.scheduler_ip, config.scheduler_port);
     }
 
+    worker_cache_t cache;
+
+    if (cache_init(&cache) < 0) {
+        perror("cache_init");
+        return EXIT_FAILURE;
+    }
+
     worker_connection_t conn;
 
     if (worker_connect(&config, &conn) < 0) {
@@ -383,6 +391,11 @@ int main(int argc, char **argv) {
     }
 
     if (worker_register(&config, &conn) < 0) {
+        worker_disconnect(&conn);
+        return EXIT_FAILURE;
+    }
+
+    if (cache_send_inventory(&conn, &cache) < 0) {
         worker_disconnect(&conn);
         return EXIT_FAILURE;
     }
