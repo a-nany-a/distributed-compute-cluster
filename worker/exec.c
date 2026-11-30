@@ -417,6 +417,12 @@ int worker_start_job(
 
     process->workdir_created = true;
 
+    if (worker_prepare_checkpoint(process->workdir) < 0) {
+        rmdir(process->workdir);
+        process->workdir_created = false;
+        return -1;
+    }
+
     pid_t pid = fork();
 
     if (pid < 0) {

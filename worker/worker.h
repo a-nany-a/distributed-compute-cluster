@@ -57,6 +57,13 @@ typedef struct {
     kill_reason_t kill_reason;
 
     job_telemetry_t telemetry;
+
+    struct timespec checkpoint_mtime;
+    bool checkpoint_seen;
+    uint32_t checkpoint_seq;
+
+    bool migrating;
+    struct timespec migration_deadline;
 } worker_job_process_t;
 
 typedef struct {
@@ -177,6 +184,23 @@ int worker_cleanup_all_jobs(
 int worker_reconnect(
     const worker_config_t *config,
     worker_connection_t *conn
+);
+
+int worker_prepare_checkpoint(
+    const char *workdir
+);
+
+int worker_poll_checkpoint(
+    worker_connection_t *conn,
+    worker_job_process_t *process
+);
+
+int worker_begin_migration(
+    worker_job_process_t *process
+);
+
+int worker_check_migration(
+    worker_job_process_t *process
 );
 
 #endif

@@ -212,6 +212,10 @@ int worker_check_jobs(
         if (worker_monitor_output(conn, process) < 0)
             return -1;
 
+        if (worker_poll_checkpoint(conn, process) < 0) {
+            log_line("WORKER", "Failed to collect checkpoint for Job %d", process->job_id);
+        }
+
         if (status == 0)
             continue;
 
@@ -220,7 +224,7 @@ int worker_check_jobs(
 
         if (worker_cleanup_job(process) < 0) {
             log_line("WORKER", "Cleanup failed for Job %d: %s", process->job_id, strerror(errno));
-}
+        }
         int32_t job_id = process->job_id;
 
         if (worker_jobs_remove(jobs, job_id) < 0)
