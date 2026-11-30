@@ -11,6 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <poll.h>
+
+#include "../common/net.h"
+#include "../common/proto.h"
+#include "../common/log.h"
 
 static void usage(const char *program) {
     fprintf(stderr,
@@ -173,6 +178,83 @@ static void warn_if_running_as_root(void) {
     }
 }
 
+static int worker_event_loop(
+    worker_connection_t *conn,
+    worker_job_table_t *jobs
+)
+{
+    char tag[32];
+
+    snprintf(tag, sizeof(tag),
+             "WORKER %d", conn->worker_id);
+
+    struct pollfd pfd = {
+        .fd = conn->fd,
+        .events = POLLIN
+    };
+
+    log_line(tag, "Worker event loop started.");
+
+    while (1) {
+
+        int ready = poll(&pfd, 1, OUTPUT_POLL_MS);
+
+        if (ready < 0) {
+
+            if (errno == EINTR)
+                continue;
+
+            perror("poll");
+            return -1;
+        }
+
+        if (ready > 0) {
+
+            if (pfd.revents & POLLIN) {
+
+                uint32_t type;
+                uint32_t len;
+                void *payload = NULL;
+
+                if (recv_msg(
+                        conn->fd,
+                        &type,
+                        &payload,
+                        &len
+                    ) < 0) {
+
+                    log_line(tag,
+                             "Scheduler connection lost.");
+
+                    return -1;
+                }
+
+                log_line(tag,
+                         "Received message type %u (%u bytes)",
+                         type, len);
+
+                /*
+                 * Message dispatch will be implemented
+                 * in the next commit.
+                 */
+
+                free(payload);
+            }
+
+            if (pfd.revents &
+                (POLLERR | POLLHUP | POLLNVAL)) {
+
+                log_line(tag,
+                         "Scheduler disconnected.");
+
+                return -1;
+            }
+        }
+
+        (void)jobs;
+    }
+}
+
 int main(int argc, char **argv) {
     worker_config_t config;
 
@@ -239,7 +321,12 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    worker_disconnect(&conn);
+    worker_job_table_t jobs;
+    worker_jobs_init(&jobs);
 
-    return EXIT_SUCCESS;
+    int result = worker_event_loop(&conn, &jobs);
+
+    worker_disconnect(&conn);
+    
+    return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

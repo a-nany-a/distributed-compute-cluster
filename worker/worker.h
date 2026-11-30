@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 #include <time.h>
+#include <stddef.h>
 
 #include "../common/types.h"
 
@@ -46,6 +47,16 @@ typedef struct {
     off_t output_offset;
 } worker_job_process_t;
 
+typedef struct {
+    bool occupied;
+    worker_job_process_t process;
+} worker_job_slot_t;
+
+typedef struct {
+    worker_job_slot_t slots[MAX_JOBS_PER_WORKER];
+    size_t count;
+} worker_job_table_t;
+
 int worker_start_job(
     int32_t job_id,
     const job_spec_t *spec,
@@ -70,5 +81,22 @@ int worker_register(
 );
 
 void worker_disconnect(worker_connection_t *conn);
+
+void worker_jobs_init(worker_job_table_t *table);
+
+worker_job_process_t *worker_jobs_find(
+    worker_job_table_t *table,
+    int32_t job_id
+);
+
+worker_job_process_t *worker_jobs_add(
+    worker_job_table_t *table,
+    int32_t job_id
+);
+
+int worker_jobs_remove(
+    worker_job_table_t *table,
+    int32_t job_id
+);
 
 #endif
