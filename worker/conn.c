@@ -218,7 +218,10 @@ static int get_cpu_load(void)
     return (int)percentage;
 }
 
-int worker_send_heartbeat(worker_connection_t *conn)
+int worker_send_heartbeat(
+    worker_connection_t *conn,
+    worker_job_table_t *jobs
+)
 {
     if (conn->fd < 0)
         return -1;
@@ -226,13 +229,26 @@ int worker_send_heartbeat(worker_connection_t *conn)
     p_heartbeat_t heartbeat = {0};
 
     heartbeat.cpu_load_pct = get_cpu_load();
-    heartbeat.njobs = 0;
-    heartbeat.draining = 0;
 
-    return send_msg(
-        conn->fd,
-        MSG_HEARTBEAT,
-        &heartbeat,
-        sizeof(heartbeat)
-    );
+    unsigned char payload[sizeof(p_heartbeat_t) + MAX_JOBS_PER_WORKER * sizeof(job_telemetry_t)];
+
+    size_t offset = sizeof(p_heartbeat_t);
+
+    for (size_t i = 0; i < MAX_JOBS_PER_WORKER; i++) {
+
+        worker_job_slot_t *slot = &jobs->slots[i];
+
+        if (!slot->occupied || slot->process.pid <= 0 || slot->process.finished) {
+            continue;
+        }
+
+        memcpy(payload + offset, &slot->process.telemetry, sizeof(job_telemetry_t));
+
+        offset += sizeof(job_telemetry_t);
+        heartbeat.njobs++;
+    }
+
+    memcpy(payload, &heartbeat, sizeof(heartbeat));
+
+    return send_msg(conn->fd, MSG_HEARTBEAT, payload, offset);
 }

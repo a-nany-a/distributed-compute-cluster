@@ -47,6 +47,13 @@ typedef struct {
     off_t output_offset;
 
     bool workdir_created;
+
+    int32_t ram_limit_mb;
+    int32_t time_limit_sec;
+
+    kill_reason_t kill_reason;
+
+    job_telemetry_t telemetry;
 } worker_job_process_t;
 
 typedef struct {
@@ -120,6 +127,17 @@ int worker_cleanup_job(
     worker_job_process_t *process
 );
 
-int worker_send_heartbeat(worker_connection_t *conn);
+int worker_send_heartbeat(
+    worker_connection_t *conn,
+    worker_job_table_t *jobs
+);
+
+int worker_collect_telemetry(
+    worker_job_process_t *process
+);
+
+int worker_check_memory(
+    worker_job_process_t *process
+);
 
 #endif

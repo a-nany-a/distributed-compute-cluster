@@ -202,6 +202,13 @@ int worker_check_jobs(
         if (status < 0)
             return -1;
 
+        if (status == 0) {
+            if (worker_collect_telemetry(process) == 0) {
+                if (worker_check_memory(process) < 0)
+                    return -1;
+            }
+        }
+
         if (worker_monitor_output(conn, process) < 0)
             return -1;
 

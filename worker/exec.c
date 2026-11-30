@@ -387,6 +387,13 @@ int worker_start_job(
 
     process->job_id = job_id;
 
+    process->ram_limit_mb = spec->ram_mb;
+    process->time_limit_sec = spec->time_sec;
+
+    process->kill_reason = KILL_NONE;
+
+    process->telemetry.job_id = job_id;
+
     if (snprintf(
         process->workdir,
         sizeof(process->workdir),

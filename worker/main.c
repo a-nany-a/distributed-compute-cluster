@@ -200,7 +200,7 @@ static int worker_event_loop(
         return -1;
     }
 
-    if (worker_send_heartbeat(conn) < 0) {
+    if (worker_send_heartbeat(conn, jobs) < 0) {
         return -1;
     }
 
@@ -270,7 +270,7 @@ static int worker_event_loop(
 
         if (elapsed >= HEARTBEAT_INTERVAL_S) {
 
-            if (worker_send_heartbeat(conn) < 0) {
+            if (worker_send_heartbeat(conn, jobs) < 0) {
                 log_line(tag, "Failed to send heartbeat.");
                 return -1;
             }
