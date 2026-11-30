@@ -2,6 +2,12 @@
 
 #include <string.h>
 #include <errno.h>
+#include "../common/proto.h"
+#include "../common/net.h"
+#include "../common/log.h"
+
+#include <stdio.h>
+#include <sys/wait.h>
 
 void worker_jobs_init(worker_job_table_t *table)
 {
@@ -94,4 +100,118 @@ int worker_jobs_remove(
 
     errno = ENOENT;
     return -1;
+}
+
+static int report_start_failure(
+    worker_connection_t *conn,
+    int32_t job_id,
+    const char *reason
+)
+{
+    p_job_done_t done = {0};
+
+    done.job_id = job_id;
+    done.exited_normally = 1;
+    done.exit_code = 1;
+
+    snprintf(done.diagnosis, sizeof(done.diagnosis), "%s", reason);
+
+    return send_msg(conn->fd, MSG_JOB_DONE, &done,sizeof(done));
+}
+
+int worker_handle_assignment(
+    worker_connection_t *conn,
+    worker_job_table_t *jobs,
+    const void *payload,
+    uint32_t len
+)
+{
+    if (len != sizeof(p_job_assign_t)) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    p_job_assign_t assignment;
+
+    memcpy(&assignment, payload,
+           sizeof(assignment));
+
+    assignment.spec.binary[MAX_PATH_LEN - 1] = '\0';
+
+    if (assignment.binary_mode != BIN_BY_NAME ||
+        assignment.has_checkpoint) {
+
+        return report_start_failure(
+            conn,
+            assignment.job_id,
+            "Binary transfer or checkpoint not yet supported"
+        );
+    }
+
+    return 0;
+}
+
+static int report_job_done(
+    worker_connection_t *conn,
+    worker_job_process_t *process
+)
+{
+    p_job_done_t done = {0};
+
+    done.job_id = process->job_id;
+
+    if (WIFEXITED(process->wait_status)) {
+        done.exited_normally = 1;
+        done.exit_code = WEXITSTATUS(process->wait_status);
+    }
+
+    else if (WIFSIGNALED(process->wait_status)) {
+        done.exited_normally = 0;
+        done.term_signal = WTERMSIG(process->wait_status);
+    }
+
+    if (process->timed_out) {
+        done.kill_reason = KILL_TIMEOUT;
+
+        snprintf(done.diagnosis, sizeof(done.diagnosis), "Wall-clock timeout exceeded");
+    }
+
+    return send_msg(conn->fd, MSG_JOB_DONE, &done, sizeof(done));
+}
+
+int worker_check_jobs(
+    worker_connection_t *conn,
+    worker_job_table_t *jobs
+)
+{
+    for (size_t i = 0; i < MAX_JOBS_PER_WORKER; i++) {
+
+        worker_job_slot_t *slot = &jobs->slots[i];
+
+        if (!slot->occupied)
+            continue;
+
+        worker_job_process_t *process =
+            &slot->process;
+
+        if (process->pid <= 0)
+            continue;
+
+        int status = worker_poll_job(process);
+
+        if (status < 0)
+            return -1;
+
+        if (status == 0)
+            continue;
+
+        if (report_job_done(conn, process) < 0)
+            return -1;
+
+        int32_t job_id = process->job_id;
+
+        worker_jobs_remove(jobs, job_id);
+    }
+
+    return 0;
 }

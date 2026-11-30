@@ -216,42 +216,40 @@ static int worker_event_loop(
                 uint32_t len;
                 void *payload = NULL;
 
-                if (recv_msg(
-                        conn->fd,
-                        &type,
-                        &payload,
-                        &len
-                    ) < 0) {
-
-                    log_line(tag,
-                             "Scheduler connection lost.");
-
+                if (recv_msg(conn->fd, &type, &payload, &len) < 0) {
+                    log_line(tag, "Scheduler connection lost.");
                     return -1;
                 }
 
-                log_line(tag,
-                         "Received message type %u (%u bytes)",
-                         type, len);
+                log_line(tag, "Received message type %u (%u bytes)", type, len);
 
-                /*
-                 * Message dispatch will be implemented
-                 * in the next commit.
-                 */
+                switch (type) {
+
+                    case MSG_JOB_ASSIGN:
+
+                        if (worker_handle_assignment(conn, jobs, payload, len) < 0) {
+                            log_line(tag, "Job assignment failed.");
+                        }
+                        break;
+
+                    default:
+                        log_line(tag, "Unhandled message type %u", type);
+                        break;
+                    }
 
                 free(payload);
             }
 
-            if (pfd.revents &
-                (POLLERR | POLLHUP | POLLNVAL)) {
-
-                log_line(tag,
-                         "Scheduler disconnected.");
-
+            if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                log_line(tag, "Scheduler disconnected.");
                 return -1;
             }
         }
 
-        (void)jobs;
+        if (worker_check_jobs(conn, jobs) < 0) {
+            log_line(tag, "Failed to monitor jobs.");
+            return -1;
+        }
     }
 }
 

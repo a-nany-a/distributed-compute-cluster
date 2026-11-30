@@ -99,4 +99,16 @@ int worker_jobs_remove(
     int32_t job_id
 );
 
+int worker_handle_assignment(
+    worker_connection_t *conn,
+    worker_job_table_t *jobs,
+    const void *payload,
+    uint32_t len
+);
+
+int worker_check_jobs(
+    worker_connection_t *conn,
+    worker_job_table_t *jobs
+);
+
 #endif
