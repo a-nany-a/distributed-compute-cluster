@@ -187,9 +187,15 @@ static int worker_event_loop(
     snprintf(tag, sizeof(tag),
              "WORKER %d", conn->worker_id);
 
-    struct pollfd pfd = {
-        .fd = conn->fd,
-        .events = POLLIN
+    struct pollfd pfds[2] = {
+        {
+            .fd = conn->fd,
+            .events = POLLIN
+        },
+        {
+            .fd = STDIN_FILENO,
+            .events = POLLIN
+        }
     };
 
     log_line(tag, "Worker event loop started.");
@@ -204,9 +210,14 @@ static int worker_event_loop(
         return -1;
     }
 
+    if (worker_init_drain() < 0) {
+        perror("sigaction");
+        return -1;
+    }
+
     while (1) {
 
-        int ready = poll(&pfd, 1, OUTPUT_POLL_MS);
+        int ready = poll(pfds, 2, OUTPUT_POLL_MS);
 
         if (ready < 0) {
 
@@ -217,9 +228,26 @@ static int worker_event_loop(
             return -1;
         }
 
+        if (pfds[1].revents & POLLIN) {
+            int result = worker_read_drain_command();
+
+            if (result != 0) {
+                pfds[1].fd = -1;
+            }
+        }
+
+        if (pfds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) {
+            pfds[1].fd = -1;
+        }
+
+        if (worker_drain_requested() && !conn->draining) {
+            if (worker_begin_drain(conn) < 0)
+                return -1;
+        }
+
         if (ready > 0) {
 
-            if (pfd.revents & POLLIN) {
+            if (pfds[0].revents & POLLIN) {
 
                 uint32_t type;
                 uint32_t len;
@@ -255,7 +283,7 @@ static int worker_event_loop(
                 free(payload);
             }
 
-            if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            if (pfds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
                 log_line(tag, "Scheduler disconnected.");
                 return -1;
             }
@@ -282,6 +310,13 @@ static int worker_event_loop(
             }
 
             last_heartbeat = now;
+        }
+
+        if (conn->draining && jobs->count == 0) {
+            log_line(tag, "Drain complete (0 active jobs). "
+                "Exiting gracefully.");
+
+            return 0;
         }
     }
 }

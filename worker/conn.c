@@ -79,6 +79,7 @@ int worker_connect(
 {
     conn->fd = -1;
     conn->worker_id = -1;
+    conn->draining = false;
 
     char ip[INET_ADDRSTRLEN];
     uint16_t port;
@@ -112,6 +113,9 @@ int worker_connect(
     }
 
     log_line("WORKER", "Connected to scheduler at %s:%u", scheduler_ip, port);
+
+    snprintf(conn->connected_ip, sizeof(conn->connected_ip), "%s", scheduler_ip);
+    conn->connected_port = port;
 
     return 0;
 }
@@ -229,6 +233,7 @@ int worker_send_heartbeat(
     p_heartbeat_t heartbeat = {0};
 
     heartbeat.cpu_load_pct = get_cpu_load();
+    heartbeat.draining = conn->draining ? 1 : 0;
 
     unsigned char payload[sizeof(p_heartbeat_t) + MAX_JOBS_PER_WORKER * sizeof(job_telemetry_t)];
 

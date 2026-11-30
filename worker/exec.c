@@ -429,6 +429,9 @@ int worker_start_job(
         return -1;
     }
 
+    if (setpgid(0, 0) < 0)
+        _exit(126);
+
     if (pid == 0) {
         execute_child(
             job_id,

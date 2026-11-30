@@ -27,6 +27,9 @@ typedef struct {
 typedef struct {
     int fd;
     int32_t worker_id;
+    bool draining;
+    char connected_ip[256];
+    uint16_t connected_port;
 } worker_connection_t;
 
 typedef struct {
@@ -155,6 +158,25 @@ int worker_handle_kill(
     worker_job_table_t *jobs,
     const void *payload,
     uint32_t len
+);
+
+int worker_init_drain(void);
+
+bool worker_drain_requested(void);
+
+int worker_read_drain_command(void);
+
+int worker_begin_drain(
+    worker_connection_t *conn
+);
+
+int worker_cleanup_all_jobs(
+    worker_job_table_t *jobs
+);
+
+int worker_reconnect(
+    const worker_config_t *config,
+    worker_connection_t *conn
 );
 
 #endif
