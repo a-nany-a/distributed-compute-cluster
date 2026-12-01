@@ -17,24 +17,19 @@
 
 #define COMMAND_BUFFER_SIZE 4096
 
-/* Shared state */
+// Shared state 
 static atomic_int scheduler_disconnected = 0;
 static atomic_int completed_log_job = -1;
 static atomic_int intentional_shutdown = 0;
 
-/* Signal-handler flags */
+//Signal-handler flags 
 static volatile sig_atomic_t follow_active = 0;
 static volatile sig_atomic_t stop_follow_requested = 0;
 static volatile sig_atomic_t exit_requested = 0;
 
 static int32_t active_follow_job = -1;
 
-
-/* ---------------------------------------------------------
-   Signal handling
-   --------------------------------------------------------- */
-
-static void handle_sigint(int signal_number)
+static void handle_sigint(int signal_number) //Signal handling
 {
     (void)signal_number;
 
@@ -44,12 +39,7 @@ static void handle_sigint(int signal_number)
         exit_requested = 1;
 }
 
-
-/* ---------------------------------------------------------
-   Parsing helpers
-   --------------------------------------------------------- */
-
-static int parse_job_id(const char *str, int32_t *job_id)
+static int parse_job_id(const char *str, int32_t *job_id) //Parsing helpers
 {
     if (str == NULL || *str == '\0')
         return -1;
@@ -130,12 +120,7 @@ static int validate_dependencies(const char *deps)
     return 0;
 }
 
-
-/* ---------------------------------------------------------
-   Sending requests
-   --------------------------------------------------------- */
-
-static int send_job_request(int sock, uint32_t type,
+static int send_job_request(int sock, uint32_t type, //Sending requests
                             int32_t job_id)
 {
     p_job_ref_t request;
@@ -146,10 +131,6 @@ static int send_job_request(int sock, uint32_t type,
     return send_msg(sock, type, &request, sizeof(request));
 }
 
-
-/* ---------------------------------------------------------
-   Submit command
-   --------------------------------------------------------- */
 
 static int send_submit_request(int sock, char *saveptr)
 {
@@ -182,7 +163,7 @@ static int send_submit_request(int sock, char *saveptr)
 
     while ((flag = strtok_r(NULL, " \t", &saveptr)) != NULL) {
 
-        /* Standalone flag */
+        //Standalone flag 
         if (strcmp(flag, "-preemptible") == 0) {
             if (have_preemptible) {
                 printf("Duplicate -preemptible\n");
@@ -201,7 +182,7 @@ static int send_submit_request(int sock, char *saveptr)
             return 0;
         }
 
-        /* Dependency list */
+        // Dependency list 
         if (strcmp(flag, "-depends-on") == 0) {
         if (have_deps || strlen(value) >= sizeof(request.spec.depends_on)) {
             printf("Invalid or duplicate -depends-on\n");
@@ -311,14 +292,19 @@ static int send_submit_request(int sock, char *saveptr)
         return -1;
     }
 
-    printf("[Client] Job submission request sent.\n");
     return 0;
 }
 
+static void print_reply_text(const void *payload, size_t offset, size_t len) //Receiving scheduler messages
+{
+    if (len <= offset)
+        return;
 
-/* ---------------------------------------------------------
-   Receiving scheduler messages
-   --------------------------------------------------------- */
+    const char *text = payload;
+    fwrite(text + offset, 1, len - offset, stdout);
+    if (text[len - 1] != '\n')
+        putchar('\n');
+}
 
 static int handle_server_message(int sock)
 {
@@ -334,54 +320,48 @@ static int handle_server_message(int sock)
 
     switch (type) {
 
+        case MSG_SUBMIT_RESP: {
+            p_submit_resp_t response;
+            putchar('\n');
+            if (len < sizeof(response)) {
+                puts("[Client] Invalid submit response.");
+                break;
+            }
+            memcpy(&response, payload, sizeof(response));
+
+            if (response.result == RES_QUEUE_FULL) {
+                puts("[Client] Job submission rejected: queue is full.");
+            } else if (response.result != RES_OK) {
+                puts("[Client] Job submission rejected.");
+            } else if (response.cron_id > 0) {
+                printf("[Client] Cron template registered. Template ID: %d\n",
+                       response.cron_id);
+            } else {
+                puts("[Client] Job submitted.");
+                printf("[Client] Job ID assigned: %d (%s)\n", response.job_id,
+                       job_state_str((job_state_t)response.initial_state));
+            }
+            print_reply_text(payload, sizeof(response), len);
+            break;
+        }
+
         case MSG_REPLY:
         case MSG_ERROR:
-        case MSG_LOGIN_ACK:
-        case MSG_SUBMIT_RESP: {
-
-            if (type == MSG_SUBMIT_RESP &&
-                len >= sizeof(p_submit_resp_t)) {
-
-                p_submit_resp_t response;
-                memcpy(&response, payload, sizeof(response));
-
-                printf("\n[Scheduler] Job submission result: %d",
-                       response.result);
-
-                if (response.job_id > 0)
-                    printf(", Job ID: %d (%s)", response.job_id,
-                           job_state_str((job_state_t)response.initial_state));
-
-                if (response.cron_id > 0)
-                    printf(", Cron ID: %d", response.cron_id);
-
-                printf("\n");
-
-                size_t offset = sizeof(response);
-
-                if (len > offset) {
-                    fwrite((char *)payload + offset, 1,
-                           len - offset, stdout);
-                }
+        case MSG_LOGIN_ACK: {
+            p_result_t response;
+            putchar('\n');
+            if (len < sizeof(response)) {
+                puts("[Client] Invalid scheduler reply.");
+                break;
             }
-            else if (len >= sizeof(p_result_t)) {
-                p_result_t response;
-                memcpy(&response, payload, sizeof(response));
-
-                printf("\n[Scheduler] Result: %d\n",
-                       response.result);
-
-                size_t offset = sizeof(response);
-
-                if (len > offset) {
-                    fwrite((char *)payload + offset, 1,
-                           len - offset, stdout);
-                }
+            memcpy(&response, payload, sizeof(response));
+            if (len > sizeof(response)) {
+                print_reply_text(payload, sizeof(response), len);
+            } else if (response.result != RES_OK || type == MSG_ERROR) {
+                puts("[Client] Scheduler rejected the request.");
+            } else {
+                puts("[Client] OK.");
             }
-            else if (len > 0) {
-                fwrite(payload, 1, len, stdout);
-            }
-
             break;
         }
 
@@ -414,8 +394,7 @@ static int handle_server_message(int sock)
             p_job_ref_t response;
             memcpy(&response, payload, sizeof(response));
 
-            /* An optional result after the reference means the follow failed.
-               Its error text arrives in MSG_REPLY. */
+            //An optional result after the reference means the follow failed. Its error text arrives in MSG_REPLY.
             p_result_t follow_result = { RES_OK };
             if (len >= sizeof(response) + sizeof(follow_result))
                 memcpy(&follow_result, (char *)payload + sizeof(response),
@@ -423,7 +402,7 @@ static int handle_server_message(int sock)
             if (follow_result.result == RES_OK)
                 printf("\n-- Job %d finished --\n", response.job_id);
 
-            /* Notify the main thread; it owns the follow-state variables. */
+            // Notify the main thread, it owns the follow-state variables.
             atomic_store(&completed_log_job, response.job_id);
 
             break;
@@ -441,12 +420,7 @@ static int handle_server_message(int sock)
     return 0;
 }
 
-
-/* ---------------------------------------------------------
-   Dedicated reader thread
-   --------------------------------------------------------- */
-
-static void *reader_thread(void *arg)
+static void *reader_thread(void *arg) //Dedicated reader thread
 {
     int sock = *(int *)arg;
 
@@ -461,12 +435,7 @@ static void *reader_thread(void *arg)
     return NULL;
 }
 
-
-/* ---------------------------------------------------------
-   Command processing
-   --------------------------------------------------------- */
-
-static int process_command(int sock, char *line)
+static int process_command(int sock, char *line) //Command processing
 {
     char *saveptr;
     char *command = strtok_r(line, " \t", &saveptr);
@@ -497,8 +466,7 @@ static int process_command(int sock, char *line)
         return 0;
     }
 
-    /* Migrate */
-    if (strcmp(command, "migrate") == 0) {
+    if (strcmp(command, "migrate") == 0) { //Migrate
         char *arg = strtok_r(NULL, " \t", &saveptr);
         int32_t job_id;
 
@@ -514,7 +482,7 @@ static int process_command(int sock, char *line)
         return 0;
     }
 
-    /* List cron templates */
+    // List cron templates 
     if (strcmp(command, "crons") == 0) {
         if (strtok_r(NULL, " \t", &saveptr) != NULL) {
             printf("Usage: crons\n");
@@ -527,7 +495,7 @@ static int process_command(int sock, char *line)
         return 0;
     }
 
-    /* Cancel cron template */
+    // Cancel cron template 
     if (strcmp(command, "cancel-cron") == 0) {
         char *arg = strtok_r(NULL, " \t", &saveptr);
         int32_t cron_id;
@@ -549,7 +517,7 @@ static int process_command(int sock, char *line)
         return 0;
     }
 
-    /* Status, logs, cancel */
+    // Status, logs, cancel 
     if (strcmp(command, "status") == 0 ||
         strcmp(command, "logs") == 0 ||
         strcmp(command, "cancel") == 0) {
@@ -604,7 +572,7 @@ static int process_command(int sock, char *line)
         }
 
         if (type == MSG_LOGS_FOLLOW) {
-            /* Set state before sending: the server may respond immediately. */
+            // Set state before sending: the server may respond immediately.
             active_follow_job = job_id;
             stop_follow_requested = 0;
             follow_active = 1;
@@ -635,12 +603,7 @@ static int process_command(int sock, char *line)
     return 0;
 }
 
-
-/* ---------------------------------------------------------
-   Interactive command loop
-   --------------------------------------------------------- */
-
-int run_command_loop(int sock)
+int run_command_loop(int sock) //Interactive command loop
 {
     pthread_t reader;
     char input[COMMAND_BUFFER_SIZE];
@@ -654,30 +617,31 @@ int run_command_loop(int sock)
     exit_requested = 0;
     active_follow_job = -1;
 
-    struct sigaction sa;
+    struct sigaction sa, previous;
     memset(&sa, 0, sizeof(sa));
 
     sa.sa_handler = handle_sigint;
     sigemptyset(&sa.sa_mask);
 
-    if (sigaction(SIGINT, &sa, NULL) < 0) {
+    if (sigaction(SIGINT, &sa, &previous) < 0) {
         perror("sigaction");
         return -1;
     }
 
     if (pthread_create(&reader, NULL, reader_thread, &sock) != 0) {
         fprintf(stderr, "Could not create reader thread.\n");
+        sigaction(SIGINT, &previous, NULL);
         return -1;
     }
 
-    printf("osn> ");
+    printf("client> ");
     fflush(stdout);
 
     int result = 0;
 
     while (!atomic_load(&scheduler_disconnected)) {
 
-        /* Handle natural completion of a followed job on the main thread. */
+        // Handle natural completion of a followed job on the main thread.
         int completed_job = atomic_exchange(&completed_log_job, -1);
 
         if (completed_job > 0 &&
@@ -686,11 +650,11 @@ int run_command_loop(int sock)
             follow_active = 0;
             active_follow_job = -1;
             stop_follow_requested = 0;
-            printf("osn> ");
+            printf("client> ");
             fflush(stdout);
         }
 
-        /* Ctrl+C while following logs: unsubscribe. */
+        // Ctrl+C while following logs: unsubscribe. 
         if (stop_follow_requested && follow_active) {
             int32_t job_id = active_follow_job;
 
@@ -706,11 +670,11 @@ int run_command_loop(int sock)
             }
 
             printf("\n[Client] Stopped following job %d.\n", job_id);
-            printf("osn> ");
+            printf("client> ");
             fflush(stdout);
         }
 
-        /* Ctrl+C outside follow mode exits the client. */
+        // Ctrl+C outside follow mode exits the client.
         if (exit_requested)
             break;
 
@@ -766,18 +730,17 @@ int run_command_loop(int sock)
         }
 
         if (!follow_active && !atomic_load(&scheduler_disconnected)) {
-            printf("osn> ");
+            printf("client> ");
             fflush(stdout);
         }
     }
 
-    /*
-     * Wake the reader thread if it is blocked in recv_msg().
-     */
-    /* Distinguish a user-requested exit from a real network failure. */
+    // Wake the reader thread if it is blocked in recv_msg().
+    // Distinguish a user-requested exit from a real network failure.
     atomic_store(&intentional_shutdown, 1);
     shutdown(sock, SHUT_RDWR);
     pthread_join(reader, NULL);
+    sigaction(SIGINT, &previous, NULL);
 
     return atomic_load(&scheduler_disconnected) ? -1 : result;
 }

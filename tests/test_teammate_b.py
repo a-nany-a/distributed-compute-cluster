@@ -219,7 +219,16 @@ def check_commands_and_logs():
         assert f"Cron {template}: every 2s, runs: 1".encode() in query(client, CRONS)
         assignment(worker, next_job + 1)
         # The next copy must start while the first one is still running.
-        assignment(worker, next_job + 2)
+        deadline = time.monotonic() + 6
+        while True:
+            send(worker, HEARTBEAT, struct.pack("<4i", 5, 0, 0, 0))
+            send(slow, HEARTBEAT, struct.pack("<4i", 80, 0, 0, 0))
+            ready, _, _ = select.select([worker, slow], [], [], 0.25)
+            if ready:
+                assignment(ready[0], next_job + 2)
+                break
+            if time.monotonic() >= deadline:
+                raise AssertionError("Second cron job was not assigned")
         assert b"runs: 2" in query(client, CRONS)
         query(client, CANCEL_CRON, template)
         assert b"RUNNING" in query(client, STATUS, next_job + 1)
@@ -278,7 +287,7 @@ def check_client_follow():
                     client.stdin.write(line + b"\n")
                     client.stdin.flush()
 
-                wait_for(b"osn> ")
+                wait_for(b"client> ")
                 command(b"submit true -cores 1 -ram 32 -time 30 -prio 2")
                 assignment(worker, 1)
                 wait_for(b"RUNNING on Worker")
@@ -286,17 +295,17 @@ def check_client_follow():
                 wait_for(b"Press Ctrl+C to stop.")
                 client.send_signal(signal.SIGINT)
                 wait_for(b"Stopped following job 1.")
-                wait_for(b"osn> ")
+                wait_for(b"client> ")
 
                 command(b"logs 1 -f")
                 wait_for(b"Press Ctrl+C to stop.")
                 done(worker, 1)
                 wait_for(b"-- Job 1 finished --")
-                wait_for(b"osn> ")
+                wait_for(b"client> ")
 
                 command(b"logs 9999 -f")
                 wait_for(b"Unknown job 9999")
-                wait_for(b"osn> ")
+                wait_for(b"client> ")
                 command(b"quit")
                 assert client.wait(timeout=3) == 0
             finally:

@@ -52,7 +52,7 @@ int parse_arguments(int argc, char *argv[], ClientConfig *config)
 
     int i = 1;
 
-    /* Optional fallback scheduler IP and port. */
+    // Optional fallback scheduler IP and port.
     if (i < argc && argv[i][0] != '-') {
         if (i + 1 >= argc) {
             fprintf(stderr, "Missing scheduler port\n");
@@ -129,7 +129,16 @@ int obtain_username(ClientConfig *config)
         if (fgets(input, sizeof(input), stdin) == NULL)
             return -1;
 
-        input[strcspn(input, "\n")] = '\0';
+        char *newline = strchr(input, '\n');
+        if (!newline && !feof(stdin)) {
+            int ch;
+            while ((ch = getchar()) != '\n' && ch != EOF)
+                ;
+            printf("Invalid username. Try again.\n");
+            continue;
+        }
+        if (newline)
+            *newline = '\0';
 
         if (validate_username(input)) {
             strcpy(config->username, input);
@@ -153,7 +162,7 @@ static int establish_session(const ClientConfig *config)
     if (discover_scheduler(config->discovery_port,
                            discovered_ip,
                            sizeof(discovered_ip),
-                           &discovered_port) == 0) {
+                           &discovered_port, "Client") == 0) {
 
         target_ip = discovered_ip;
         target_port = discovered_port;
@@ -187,7 +196,10 @@ int main(int argc, char *argv[])
 {
     ClientConfig config;
 
-    /* 1. Parse command-line arguments. */
+    // The command loop selects on the descriptor before reading stdin.
+    setvbuf(stdin, NULL, _IONBF, 0);
+
+    // 1. Parse command-line arguments. 
     if (parse_arguments(argc, argv, &config) < 0) {
         fprintf(stderr,
             "Usage: ./client [scheduler_ip scheduler_port] "
@@ -195,13 +207,13 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    /* 2. Obtain username. */
+    // 2. Obtain username.
     if (obtain_username(&config) < 0) {
         fprintf(stderr, "Failed to obtain username\n");
         return 1;
     }
 
-    /* 3. Initial connection and login. */
+    // 3. Initial connection and login. 
     int sock = establish_session(&config);
 
     if (sock < 0) {
@@ -212,20 +224,20 @@ int main(int argc, char *argv[])
     printf("Logged in as %s.\n", config.username);
     printf("[Client] Ready for commands.\n");
 
-    /* 4. Run client, reconnecting after disconnection. */
+    // 4. Run client, reconnecting after disconnection. 
     while (1) {
         int result = run_command_loop(sock);
 
         close(sock);
 
-        /* Normal exit: user entered quit or exit. */
+        // Normal exit: user entered quit or exit.
         if (result == 0)
             break;
 
         printf("\n[Client] Connection lost. "
                "Attempting to reconnect...\n");
 
-        /* Retry until connection and login succeed. */
+        // Retry until connection and login succeed.
         while (1) {
             sleep(2);
 
