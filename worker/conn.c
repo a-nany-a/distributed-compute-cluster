@@ -17,6 +17,8 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <errno.h>
+#include <time.h>
 
 static int connect_tcp(const char *ip, uint16_t port)
 {
@@ -188,6 +190,45 @@ int worker_register(
     log_line(tag, "Registered successfully.");
 
     return 0;
+}
+
+int worker_reconnect(
+    const worker_config_t *config,
+    worker_connection_t *conn
+)
+{
+    const int max_attempts = 5;
+
+    for (int attempt = 1; attempt <= max_attempts; ++attempt) {
+        if (worker_drain_requested())
+            return -1;
+
+        log_line("WORKER", "Reconnect attempt %d/%d to %s:%u",
+                 attempt, max_attempts,
+                 conn->connected_ip, (unsigned)conn->connected_port);
+
+        conn->fd = connect_tcp(conn->connected_ip, conn->connected_port);
+
+        if (conn->fd >= 0) {
+            if (worker_register(config, conn) == 0)
+                return 0;
+
+            worker_disconnect(conn);
+        }
+
+        if (attempt < max_attempts) {
+            struct timespec remaining = { .tv_sec = 2 };
+
+            while (!worker_drain_requested()) {
+                if (nanosleep(&remaining, &remaining) == 0)
+                    break;
+                if (errno != EINTR)
+                    return -1;
+            }
+        }
+    }
+
+    return -1;
 }
 
 void worker_disconnect(worker_connection_t *conn) {

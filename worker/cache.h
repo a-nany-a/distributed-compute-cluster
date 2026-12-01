@@ -59,4 +59,9 @@ int cache_send_inventory(
     const worker_cache_t *cache
 );
 
+int cache_store(worker_cache_t *, const char *, const uint8_t *, size_t);
+int cache_acquire(worker_cache_t *, const char *, char *, size_t);
+void cache_release(worker_cache_t *, const char *);
+int cache_scan(worker_cache_t *);
+
 #endif

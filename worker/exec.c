@@ -1,3 +1,7 @@
+#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
@@ -12,13 +16,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <limits.h>
-#define _DEFAULT_SOURCE
-#define _POSIX_C_SOURCE 200809L
 
 #include "worker.h"
 
 #define MB_TO_BYTES (1024ULL * 1024ULL)
-#define _DARWIN_C_SOURCE
 
 static int copy_binary(
     const char *source,
@@ -192,6 +193,9 @@ static int drop_privileges(
         return -1;
     }
 
+    if (chown("checkpoint", user->pw_uid, user->pw_gid) < 0)
+        return -1;
+
     if (setgroups(0, NULL) < 0) {
         return -1;
     }
@@ -294,6 +298,16 @@ static void execute_child(
         _exit(126);
     }
 
+    char checkpoint_dir[128];
+
+    int n = snprintf(checkpoint_dir, sizeof(checkpoint_dir), "%s/checkpoint", workdir);
+
+    if (n < 0 || (size_t)n >= sizeof(checkpoint_dir))
+        _exit(126);
+
+    if (setenv("OSN_CHECKPOINT_DIR", checkpoint_dir, 1) < 0)
+        _exit(126);
+
     if (drop_privileges(executable) < 0) {
         _exit(126);
     }
@@ -383,6 +397,7 @@ int worker_start_job(
     memset(process, 0, sizeof(*process));
 
     process->output_fd = -1;
+    process->checkpoint_fd = -1;
     process->output_offset = 0;
 
     process->job_id = job_id;
@@ -423,10 +438,29 @@ int worker_start_job(
         return -1;
     }
 
+    char checkpoint_dir[sizeof(process->workdir) + sizeof("/checkpoint")];
+
+    snprintf(checkpoint_dir, sizeof(checkpoint_dir), "%s/checkpoint", process->workdir);
+
+    process->checkpoint_fd = open(checkpoint_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+
+    if (process->checkpoint_fd < 0) {
+        int saved_errno = errno;
+        rmdir(checkpoint_dir);
+        rmdir(process->workdir);
+        process->workdir_created = false;
+        errno = saved_errno;
+        return -1;
+    }
+
     pid_t pid = fork();
 
     if (pid < 0) {
         int saved_errno = errno;
+
+        close(process->checkpoint_fd);
+        process->checkpoint_fd = -1;
+        rmdir(checkpoint_dir);
 
         rmdir(process->workdir);
         process->workdir_created = false;
@@ -435,10 +469,10 @@ int worker_start_job(
         return -1;
     }
 
-    if (setpgid(0, 0) < 0)
-        _exit(126);
-
     if (pid == 0) {
+        if (setpgid(0, 0) < 0)
+            _exit(126);
+
         execute_child(
             job_id,
             spec,
@@ -452,58 +486,56 @@ int worker_start_job(
     return 0;
 }
 
-int worker_poll_job(worker_job_process_t *process) {
+int worker_poll_job(worker_job_process_t *process)
+{
     if (process == NULL || process->pid <= 0) {
         errno = EINVAL;
         return -1;
     }
 
-    if (process->finished) {
+    if (process->finished)
         return 1;
-    }
-
-    struct timespec now;
-
-    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) {
-        return -1;
-    }
-
-    if (!process->timed_out) {
-        bool expired =
-            now.tv_sec > process->deadline.tv_sec ||
-            (now.tv_sec == process->deadline.tv_sec &&
-             now.tv_nsec >= process->deadline.tv_nsec);
-
-        if (expired) {
-            process->timed_out = true;
-
-            if (kill(process->pid, SIGKILL) < 0 &&
-                errno != ESRCH) {
-                return -1;
-            }
-        }
-    }
 
     int status;
 
     pid_t result = waitpid(process->pid, &status, WNOHANG);
 
     if (result < 0) {
-        if (errno == EINTR) {
+        if (errno == EINTR)
             return 0;
-        }
-
         return -1;
     }
 
-    if (result == 0) {
-        return 0;
+    if (result == process->pid) {
+        
+        process->wait_status = status;
+        process->finished = true;
+
+        return 1;
     }
 
-    process->wait_status = status;
-    process->finished = true;
+    if (process->kill_reason != KILL_NONE)
+        return 0;
 
-    return 1;
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+        return -1;
+
+    bool expired = now.tv_sec > process->deadline.tv_sec || (now.tv_sec == process->deadline.tv_sec && now.tv_nsec >= process->deadline.tv_nsec);
+
+    if (expired) {
+        if (kill(process->pid, SIGKILL) < 0) {
+            if (errno == ESRCH)
+                return 0;
+            return -1;
+        }
+
+        process->timed_out = true;
+        process->kill_reason = KILL_TIMEOUT;
+    }
+
+    return 0;
 }
 
 int worker_cleanup_job(
@@ -516,6 +548,26 @@ int worker_cleanup_job(
     }
 
     worker_close_output(process);
+
+    if (process->checkpoint_fd >= 0) {
+        int fd = process->checkpoint_fd;
+        process->checkpoint_fd = -1;
+
+        int rc = unlinkat(fd, "state", 0);
+        int saved_errno = errno;
+        close(fd);
+
+        if (rc < 0 && saved_errno != ENOENT) {
+            errno = saved_errno;
+            return -1;
+        }
+    }
+    char checkpoint_dir[sizeof(process->workdir) + sizeof("/checkpoint")];
+
+    snprintf(checkpoint_dir, sizeof(checkpoint_dir), "%s/checkpoint", process->workdir);
+
+    if (rmdir(checkpoint_dir) < 0 && errno != ENOENT)
+        return -1;
 
     char path[128];
 

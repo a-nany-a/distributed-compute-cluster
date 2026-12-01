@@ -178,6 +178,12 @@ static void warn_if_not_running_as_root(void)
     }
 }
 
+enum {
+    WORKER_LOOP_ERROR = -1,
+    WORKER_LOOP_DRAINED = 0,
+    WORKER_LOOP_DISCONNECTED = 1
+};
+
 static int worker_event_loop(
     worker_connection_t *conn,
     worker_job_table_t *jobs
@@ -291,8 +297,13 @@ static int worker_event_loop(
         }
 
         if (worker_check_jobs(conn, jobs) < 0) {
-            log_line(tag, "Failed to monitor jobs.");
-            return -1;
+            int cause = errno;
+            log_line(tag, "Job monitoring failed: %s", strerror(cause));
+
+            if (cause == EPIPE || cause == ECONNRESET || cause == ENOTCONN || cause == ETIMEDOUT)
+                return WORKER_LOOP_DISCONNECTED;
+
+            return WORKER_LOOP_ERROR;
         }
 
         struct timespec now;
@@ -403,9 +414,31 @@ int main(int argc, char **argv) {
     worker_job_table_t jobs;
     worker_jobs_init(&jobs);
 
-    int result = worker_event_loop(&conn, &jobs);
+    for (;;) {
+        int result = worker_event_loop(&conn, &jobs);
+        worker_disconnect(&conn);
 
-    worker_disconnect(&conn);
-    
-    return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+        if (result == WORKER_LOOP_DRAINED)
+            return EXIT_SUCCESS;
+
+        if (worker_cleanup_all_jobs(&jobs) < 0) {
+            log_line("WORKER", "Could not fully clean up the old session.");
+            return EXIT_FAILURE;
+        }
+
+        if (result != WORKER_LOOP_DISCONNECTED)
+            return EXIT_FAILURE;
+
+        if (conn.draining || worker_drain_requested())
+            return EXIT_SUCCESS;
+
+        if (worker_reconnect(&config, &conn) < 0)
+            return worker_drain_requested() ? EXIT_SUCCESS : EXIT_FAILURE;
+
+        if (cache_send_inventory(&conn, &cache) < 0) {
+            log_line("WORKER", "Could not synchronize cache after registration.");
+            worker_disconnect(&conn);
+            return EXIT_FAILURE;
+        }
+    }
 }

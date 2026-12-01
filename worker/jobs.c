@@ -7,6 +7,7 @@
 #include "../common/log.h"
 
 #include <stdio.h>
+#include <signal.h>
 #include <sys/wait.h>
 
 void worker_jobs_init(worker_job_table_t *table)
@@ -102,6 +103,16 @@ int worker_jobs_remove(
     return -1;
 }
 
+static worker_job_slot_t *find_slot(worker_job_table_t *jobs, int32_t id)
+{
+    for (size_t i = 0; i < MAX_JOBS_PER_WORKER; ++i) {
+        worker_job_slot_t *s = &jobs->slots[i];
+        if (s->occupied && s->process.job_id == id)
+            return s;
+    }
+    return NULL;
+}
+
 static int report_start_failure(
     worker_connection_t *conn,
     int32_t job_id,
@@ -163,18 +174,20 @@ static int report_job_done(
     if (WIFEXITED(process->wait_status)) {
         done.exited_normally = 1;
         done.exit_code = WEXITSTATUS(process->wait_status);
-    }
 
-    else if (WIFSIGNALED(process->wait_status)) {
-        done.exited_normally = 0;
+    } else if (WIFSIGNALED(process->wait_status)) {
         done.term_signal = WTERMSIG(process->wait_status);
+
+        if (done.term_signal == SIGXCPU && process->kill_reason == KILL_NONE) {
+            process->kill_reason = KILL_TIMEOUT;
+        }
     }
 
-    if (process->timed_out) {
-        done.kill_reason = KILL_TIMEOUT;
+    done.kill_reason = process->kill_reason;
+    done.peak_rss_kb = process->telemetry.peak_rss_kb;
+    done.cpu_time_ms = process->telemetry.cpu_time_ms;
 
-        snprintf(done.diagnosis, sizeof(done.diagnosis), "Wall-clock timeout exceeded");
-    }
+    worker_diagnose_job(process, done.diagnosis, sizeof(done.diagnosis));
 
     return send_msg(conn->fd, MSG_JOB_DONE, &done, sizeof(done));
 }
@@ -264,4 +277,62 @@ int worker_handle_kill(
     }
 
     return worker_terminate_job(process, (kill_reason_t)request.reason);
+}
+
+int worker_cleanup_all_jobs(worker_job_table_t *jobs)
+{
+    int result = 0;
+
+    for (size_t i = 0; i < MAX_JOBS_PER_WORKER; ++i) {
+        worker_job_slot_t *slot = &jobs->slots[i];
+        if (!slot->occupied)
+            continue;
+
+        worker_job_process_t *p = &slot->process;
+
+        if (p->pid > 0 && !p->finished) {
+            int status;
+            pid_t reaped;
+
+            /* Check for an already-finished child before signalling it. */
+            do {
+                reaped = waitpid(p->pid, &status, WNOHANG);
+            } while (reaped < 0 && errno == EINTR);
+
+            if (reaped == 0) {
+                if (kill(p->pid, SIGKILL) < 0 && errno != ESRCH) {
+                    perror("kill disconnected job");
+                    result = -1;
+                    continue;
+                }
+
+                p->kill_reason = KILL_DISCONNECT;
+
+                do {
+                    reaped = waitpid(p->pid, &status, 0);
+                } while (reaped < 0 && errno == EINTR);
+            }
+
+            if (reaped < 0) {
+                perror("waitpid disconnected job");
+                result = -1;
+                continue;
+            }
+
+            p->wait_status = status;
+            p->finished = true;
+        }
+
+        if (p->workdir_created && worker_cleanup_job(p) < 0) {
+            perror("clean up disconnected job");
+            result = -1;
+        }
+
+        if (worker_jobs_remove(jobs, p->job_id) < 0) {
+            perror("remove disconnected job slot");
+            result = -1;
+        }
+    }
+
+    return result;
 }

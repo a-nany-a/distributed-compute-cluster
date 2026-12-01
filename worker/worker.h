@@ -64,11 +64,21 @@ typedef struct {
 
     bool migrating;
     struct timespec migration_deadline;
+
+    int checkpoint_fd;
 } worker_job_process_t;
 
 typedef struct {
     bool occupied;
     worker_job_process_t process;
+
+    p_job_assign_t assignment;
+    bool waiting_binary;
+    bool waiting_checkpoint;
+
+    char pinned_hash[HASH_HEX_LEN];
+    uint8_t *restore_data;
+    uint32_t restore_len;
 } worker_job_slot_t;
 
 typedef struct {
