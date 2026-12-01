@@ -14,7 +14,7 @@ typedef struct {
     unsigned int references;
 } cache_entry_t;
 
-typedef struct {
+typedef struct worker_cache{
     cache_entry_t entries[MAX_CACHED_HASHES];
 
     size_t count;
