@@ -1,6 +1,48 @@
 #include "sched.h"
 #include "hooks.h"
 #include "log.h"
+#include <string.h>
+
+static bool has_cached_binary(
+    const worker_t *w,
+    const job_t *job
+)
+{
+    if (!job->binary_is_file)
+        return false;
+
+    for (int i = 0; i < w->ncached; i++) {
+        if (strcmp(w->cached[i], job->binary_hash) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool better_worker(
+    const worker_t *next,
+    const worker_t *best,
+    const job_t *job
+)
+{
+    bool next_idle = next->nrunning == 0;
+    bool best_idle = best->nrunning == 0;
+
+    if (next_idle != best_idle)
+        return next_idle;
+
+    bool next_cached = has_cached_binary(next, job);
+    bool best_cached = has_cached_binary(best, job);
+
+    if (next_cached != best_cached)
+        return next_cached;
+
+    if (next->cpu_load_pct != best->cpu_load_pct)
+        return next->cpu_load_pct < best->cpu_load_pct;
+
+    return next->nrunning < best->nrunning;
+}
 
 worker_t *choose_worker(job_t *job, worker_t **candidates, int count)
 {
@@ -10,8 +52,7 @@ worker_t *choose_worker(job_t *job, worker_t **candidates, int count)
     worker_t *best = candidates[0];
     for (int i = 1; i < count; ++i) {
         worker_t *next = candidates[i];
-        if (next->cpu_load_pct < best->cpu_load_pct ||
-            (next->cpu_load_pct == best->cpu_load_pct && next->nrunning < best->nrunning))
+        if (better_worker(next, best, job))
             best = next;
     }
     for (int i = 0; i < count; ++i) {
