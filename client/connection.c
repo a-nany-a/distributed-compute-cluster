@@ -10,8 +10,7 @@
 #include <sys/socket.h>
 #include <netdb.h>
 
-int connect_to_scheduler(const char *ip, uint16_t port)
-{
+int connect_to_scheduler(const char *ip, uint16_t port) {
     if (ip == NULL || port == 0)
         return -1;
 
@@ -36,20 +35,16 @@ int connect_to_scheduler(const char *ip, uint16_t port)
     int sock = -1;
 
     for (struct addrinfo *p = results; p != NULL; p = p->ai_next) {
-        sock = socket(p->ai_family, p->ai_socktype,
-                      p->ai_protocol);
+        sock = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
 
-        if (sock < 0)
-            continue;
+        if (sock < 0)continue;
 
 #ifdef SO_NOSIGPIPE
         int one = 1;
-        setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE,
-                   &one, sizeof(one));
+        setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
 
-        if (connect(sock, p->ai_addr, p->ai_addrlen) == 0)
-            break;
+        if (connect(sock, p->ai_addr, p->ai_addrlen) == 0) break;
 
         close(sock);
         sock = -1;
@@ -62,27 +57,21 @@ int connect_to_scheduler(const char *ip, uint16_t port)
         return -1;
     }
 
-    printf("[Client] Connected to scheduler at %s:%u\n",
-           ip, port);
+    printf("[Client] Connected to scheduler at %s:%u\n",ip, port);
 
     return sock;
 }
 
-int client_login(int sock, const char *username)
-{
-    if (username == NULL ||
-        strlen(username) == 0 ||
-        strlen(username) >= MAX_USERNAME)
+int client_login(int sock, const char *username) {
+    if (username == NULL || strlen(username) == 0 || strlen(username) >= MAX_USERNAME)
         return -1;
 
     p_login_t login;
     memset(&login, 0, sizeof(login));
 
-    snprintf(login.username, sizeof(login.username),
-             "%s", username);
+    snprintf(login.username, sizeof(login.username),"%s", username);
 
-    if (send_msg(sock, MSG_LOGIN,
-                 &login, sizeof(login)) < 0) {
+    if (send_msg(sock, MSG_LOGIN, &login, sizeof(login)) < 0) {
         perror("send login");
         return -1;
     }
@@ -111,8 +100,7 @@ int client_login(int sock, const char *username)
         size_t text_len = len - sizeof(p_result_t);
         if (text_len > 0) {
             fprintf(stderr, " ");
-            fwrite((char *)payload + sizeof(p_result_t),
-                   1, text_len, stderr);
+            fwrite((char *)payload + sizeof(p_result_t), 1, text_len, stderr);
         }
 
         fprintf(stderr, "\n");
@@ -122,8 +110,7 @@ int client_login(int sock, const char *username)
 
     free(payload);
 
-    printf("[Client] Login successful. Welcome, %s!\n",
-           username);
+    printf("[Client] Login successful. Welcome, %s!\n", username);
 
     return 0;
 }

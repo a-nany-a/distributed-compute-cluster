@@ -1,5 +1,6 @@
 #include "discovery.h"
 #include "proto.h"
+#include "log.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -19,16 +20,10 @@
 
 #define MAX_DISCOVERY_DESTINATIONS 32
 
-/*
- * Wait for a valid Scheduler response until the discovery deadline.
- *
- * Invalid or unrelated UDP datagrams do not terminate discovery.
- */
-static int wait_for_response(int sock,
-                             char *scheduler_ip,
-                             int ip_size,
-                             uint16_t *scheduler_port)
-{
+ // Wait for a valid Scheduler response until the discovery deadline.
+ // Invalid or unrelated UDP datagrams do not terminate discovery.
+ 
+static int wait_for_response(int sock, char *scheduler_ip, int ip_size, uint16_t *scheduler_port) {
     struct timespec deadline;
 
     if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0)
@@ -125,9 +120,7 @@ static int wait_for_response(int sock,
     }
 }
 
-/*
- * Add a broadcast destination, avoiding duplicates.
- */
+// Add a broadcast destination, avoiding duplicates.
 static void add_destination(
     struct sockaddr_in destinations[],
     int *count,
@@ -154,40 +147,27 @@ static void add_destination(
     (*count)++;
 }
 
-/*
- * Collect broadcast addresses from active IPv4 interfaces.
- */
-static int collect_destinations(
-    uint16_t discovery_port,
-    struct sockaddr_in destinations[],
-    int capacity)
+// Collect broadcast addresses from active IPv4 interfaces.
+static int collect_destinations(uint16_t discovery_port, struct sockaddr_in destinations[], int capacity, const char *tag)
 {
     int count = 0;
 
     struct ifaddrs *interfaces = NULL;
 
     if (getifaddrs(&interfaces) < 0) {
-        perror("getifaddrs");
-        return -1;
+        log_line(tag, "Could not enumerate interfaces: %s", strerror(errno));
+        interfaces = NULL;
     }
 
-    for (struct ifaddrs *ifa = interfaces;
-         ifa != NULL;
-         ifa = ifa->ifa_next) {
+    for (struct ifaddrs *ifa = interfaces;  ifa != NULL; ifa = ifa->ifa_next) {
 
-        if (ifa->ifa_addr == NULL ||
-            ifa->ifa_addr->sa_family != AF_INET)
-            continue;
+        if (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_INET)continue;
 
-        if (!(ifa->ifa_flags & IFF_UP) ||
-            !(ifa->ifa_flags & IFF_BROADCAST))
-            continue;
+        if (!(ifa->ifa_flags & IFF_UP) || !(ifa->ifa_flags & IFF_BROADCAST)) continue;
 
-        if (ifa->ifa_flags & IFF_LOOPBACK)
-            continue;
+        if (ifa->ifa_flags & IFF_LOOPBACK)continue;
 
-        if (ifa->ifa_broadaddr == NULL)
-            continue;
+        if (ifa->ifa_broadaddr == NULL)continue;
 
         struct sockaddr_in *broadcast =
             (struct sockaddr_in *)ifa->ifa_broadaddr;
@@ -195,15 +175,15 @@ static int collect_destinations(
         add_destination(
             destinations,
             &count,
-            capacity,
+            capacity - 1,
             &broadcast->sin_addr,
             discovery_port
         );
     }
 
-    freeifaddrs(interfaces);
+    if (interfaces) freeifaddrs(interfaces);
 
-    /* Always include localhost for same-machine testing. */
+    // Always include localhost for same-machine testing. 
     struct in_addr loopback;
 
     if (inet_pton(AF_INET, "127.0.0.1", &loopback) == 1) {
@@ -219,34 +199,22 @@ static int collect_destinations(
     return count;
 }
 
-int discover_scheduler(uint16_t discovery_port,
-                       char *scheduler_ip,
-                       int ip_size,
-                       uint16_t *scheduler_port)
+int discover_scheduler(uint16_t discovery_port, char *scheduler_ip, int ip_size, uint16_t *scheduler_port, const char *tag)
 {
-    if (discovery_port == 0 ||
-        scheduler_ip == NULL ||
-        ip_size <= 0 ||
-        scheduler_port == NULL)
-        return -1;
+    if (discovery_port == 0 || scheduler_ip == NULL || ip_size <= 0 || scheduler_port == NULL) return -1;
 
     int sock = socket(AF_INET, SOCK_DGRAM, 0);
 
     if (sock < 0) {
-        perror("socket");
+        log_line(tag, "Could not open discovery socket: %s", strerror(errno));
         return -1;
     }
 
     int broadcast = 1;
 
-    if (setsockopt(
-            sock,
-            SOL_SOCKET,
-            SO_BROADCAST,
-            &broadcast,
-            sizeof(broadcast)) < 0) {
+    if (setsockopt( sock,SOL_SOCKET,SO_BROADCAST,&broadcast,sizeof(broadcast)) < 0) {
 
-        perror("setsockopt SO_BROADCAST");
+        log_line(tag, "Could not enable UDP broadcast: %s", strerror(errno));
         close(sock);
         return -1;
     }
@@ -254,25 +222,22 @@ int discover_scheduler(uint16_t discovery_port,
     struct sockaddr_in destinations[MAX_DISCOVERY_DESTINATIONS];
 
     int destination_count = collect_destinations(
-        discovery_port,
-        destinations,
-        MAX_DISCOVERY_DESTINATIONS
-    );
+        discovery_port, destinations, MAX_DISCOVERY_DESTINATIONS, tag );
 
     if (destination_count <= 0) {
-        fprintf(stderr, "[Client] No discovery destinations found.\n");
+        log_line(tag, "No discovery destinations found.");
         close(sock);
         return -1;
     }
 
-    printf("[Client] Found %d discovery destination(s).\n",
+    log_line(tag, "Found %d discovery destination(s).",
            destination_count);
 
     for (int attempt = 1;
          attempt <= OSN_DISCOVERY_ATTEMPTS;
          attempt++) {
 
-        printf("[Client] Discovery attempt %d/%d...\n",
+        log_line(tag, "Discovery attempt %d/%d...",
                attempt,
                OSN_DISCOVERY_ATTEMPTS);
 
@@ -287,25 +252,14 @@ int discover_scheduler(uint16_t discovery_port,
                     sizeof(destination_ip)) == NULL)
                 continue;
 
-            if (sendto(
-                    sock,
-                    OSN_DISCOVER_REQ,
-                    strlen(OSN_DISCOVER_REQ),
-                    0,
-                    (struct sockaddr *)&destinations[i],
-                    sizeof(destinations[i])) < 0) {
-
-                fprintf(
-                    stderr,
-                    "[Client] sendto %s failed: %s\n",
+            if (sendto(sock, OSN_DISCOVER_REQ,strlen(OSN_DISCOVER_REQ),0,(struct sockaddr *)&destinations[i], sizeof(destinations[i])) < 0) {
+                log_line(tag, "sendto %s failed: %s",
                     destination_ip,
                     strerror(errno)
                 );
-            } else {
-                printf(
-                    "[Client] Discovery request sent to %s\n",
-                    destination_ip
-                );
+            } 
+            else {
+                log_line(tag, "Discovery request sent to %s", destination_ip);
             }
         }
 
@@ -315,17 +269,13 @@ int discover_scheduler(uint16_t discovery_port,
                 ip_size,
                 scheduler_port) == 0) {
 
-            printf(
-                "[Client] Scheduler found at %s:%u\n",
-                scheduler_ip,
-                *scheduler_port
-            );
+            log_line(tag, "Scheduler found at %s:%u", scheduler_ip, *scheduler_port);
 
             close(sock);
             return 0;
         }
 
-        printf("[Client] No valid discovery response.\n");
+        log_line(tag, "No valid discovery response.");
     }
 
     close(sock);

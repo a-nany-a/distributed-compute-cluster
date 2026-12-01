@@ -11,15 +11,13 @@
 #include <errno.h>
 #include <stdint.h>
 
-static int parse_port(const char *str, uint16_t *port)
-{
+static int parse_port(const char *str, uint16_t *port){
     char *end;
     errno = 0;
 
     long value = strtol(str, &end, 10);
 
-    if (errno != 0 || *str == '\0' || *end != '\0' ||
-        value < 1 || value > 65535) {
+    if (errno != 0 || *str == '\0' || *end != '\0' || value < 1 || value > 65535) {
         return -1;
     }
 
@@ -27,8 +25,7 @@ static int parse_port(const char *str, uint16_t *port)
     return 0;
 }
 
-int validate_username(const char *username)
-{
+int validate_username(const char *username){
     size_t len = strlen(username);
 
     if (len < 1 || len > MAX_USERNAME - 1)
@@ -44,8 +41,7 @@ int validate_username(const char *username)
     return 1;
 }
 
-int parse_arguments(int argc, char *argv[], ClientConfig *config)
-{
+int parse_arguments(int argc, char *argv[], ClientConfig *config){
     memset(config, 0, sizeof(*config));
 
     config->discovery_port = DEFAULT_DISCOVERY_PORT;
@@ -66,8 +62,7 @@ int parse_arguments(int argc, char *argv[], ClientConfig *config)
 
         strcpy(config->scheduler_ip, argv[i]);
 
-        if (parse_port(argv[i + 1],
-                       &config->scheduler_port) < 0) {
+        if (parse_port(argv[i + 1], &config->scheduler_port) < 0) {
             fprintf(stderr, "Invalid scheduler port\n");
             return -1;
         }
@@ -98,8 +93,7 @@ int parse_arguments(int argc, char *argv[], ClientConfig *config)
                 return -1;
             }
 
-            if (parse_port(argv[i + 1],
-                           &config->discovery_port) < 0) {
+            if (parse_port(argv[i + 1], &config->discovery_port) < 0) {
                 fprintf(stderr, "Invalid discovery port\n");
                 return -1;
             }
@@ -115,8 +109,7 @@ int parse_arguments(int argc, char *argv[], ClientConfig *config)
     return 0;
 }
 
-int obtain_username(ClientConfig *config)
-{
+int obtain_username(ClientConfig *config) {
     if (config->username_provided)
         return 0;
 
@@ -149,8 +142,7 @@ int obtain_username(ClientConfig *config)
     }
 }
 
-static int establish_session(const ClientConfig *config)
-{
+static int establish_session(const ClientConfig *config) {
     char discovered_ip[64];
     uint16_t discovered_port;
     const char *target_ip = config->scheduler_ip;
@@ -159,19 +151,13 @@ static int establish_session(const ClientConfig *config)
     printf("[Client] Looking for scheduler via UDP discovery "
            "(port %u)...\n", config->discovery_port);
 
-    if (discover_scheduler(config->discovery_port,
-                           discovered_ip,
-                           sizeof(discovered_ip),
-                           &discovered_port, "Client") == 0) {
+    if (discover_scheduler(config->discovery_port, discovered_ip,sizeof(discovered_ip), &discovered_port, "Client") == 0) {
 
         target_ip = discovered_ip;
         target_port = discovered_port;
     }
     else if (config->has_fallback) {
-        printf("[Client] No discovery reply, using fallback "
-               "%s:%u\n",
-               config->scheduler_ip,
-               config->scheduler_port);
+        printf("[Client] No discovery reply, using fallback ""%s:%u\n",config->scheduler_ip, config->scheduler_port);
     }
     else {
         fprintf(stderr, "[Client] Discovery failed. "

@@ -29,8 +29,7 @@ static volatile sig_atomic_t exit_requested = 0;
 
 static int32_t active_follow_job = -1;
 
-static void handle_sigint(int signal_number) //Signal handling
-{
+static void handle_sigint(int signal_number) { //Signal handling
     (void)signal_number;
 
     if (follow_active)
@@ -39,8 +38,7 @@ static void handle_sigint(int signal_number) //Signal handling
         exit_requested = 1;
 }
 
-static int parse_job_id(const char *str, int32_t *job_id) //Parsing helpers
-{
+static int parse_job_id(const char *str, int32_t *job_id) { //Parsing helpers
     if (str == NULL || *str == '\0')
         return -1;
 
@@ -58,8 +56,7 @@ static int parse_job_id(const char *str, int32_t *job_id) //Parsing helpers
 }
 
 
-static int parse_positive_int(const char *str, int32_t *value)
-{
+static int parse_positive_int(const char *str, int32_t *value) {
     if (str == NULL || *str == '\0')
         return -1;
 
@@ -77,8 +74,7 @@ static int parse_positive_int(const char *str, int32_t *value)
 }
 
 
-static int validate_dependencies(const char *deps)
-{
+static int validate_dependencies(const char *deps) {
     if (deps == NULL || *deps == '\0')
         return -1;
 
@@ -120,9 +116,7 @@ static int validate_dependencies(const char *deps)
     return 0;
 }
 
-static int send_job_request(int sock, uint32_t type, //Sending requests
-                            int32_t job_id)
-{
+static int send_job_request(int sock, uint32_t type, int32_t job_id) { //Sending requests
     p_job_ref_t request;
     memset(&request, 0, sizeof(request));
 
@@ -132,8 +126,7 @@ static int send_job_request(int sock, uint32_t type, //Sending requests
 }
 
 
-static int send_submit_request(int sock, char *saveptr)
-{
+static int send_submit_request(int sock, char *saveptr) {
     p_submit_t request;
     memset(&request, 0, sizeof(request));
 
@@ -274,8 +267,7 @@ static int send_submit_request(int sock, char *saveptr)
         }
     }
 
-    if (!have_cores || !have_ram ||
-        !have_time || !have_prio) {
+    if (!have_cores || !have_ram ||!have_time || !have_prio) {
         printf("Missing required flag: "
                "-cores, -ram, -time, -prio\n");
         return 0;
@@ -295,8 +287,7 @@ static int send_submit_request(int sock, char *saveptr)
     return 0;
 }
 
-static void print_reply_text(const void *payload, size_t offset, size_t len) //Receiving scheduler messages
-{
+static void print_reply_text(const void *payload, size_t offset, size_t len) {//Receiving scheduler messages
     if (len <= offset)
         return;
 
@@ -306,8 +297,7 @@ static void print_reply_text(const void *payload, size_t offset, size_t len) //R
         putchar('\n');
 }
 
-static int handle_server_message(int sock)
-{
+static int handle_server_message(int sock) {
     uint32_t type;
     uint32_t len;
     void *payload = NULL;

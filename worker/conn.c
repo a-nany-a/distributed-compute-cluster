@@ -88,7 +88,7 @@ int worker_connect(
 
     const char *scheduler_ip;
 
-    if (discover_scheduler(config->discovery_port, ip, sizeof(ip), &port) == 0) {
+    if (discover_scheduler(config->discovery_port, ip, sizeof(ip), &port, "WORKER") == 0) {
 
         scheduler_ip = ip;
 
