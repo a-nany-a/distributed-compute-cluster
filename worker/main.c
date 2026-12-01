@@ -262,7 +262,7 @@ static int worker_event_loop(
 
                 if (recv_msg(conn->fd, &type, &payload, &len) < 0) {
                     log_line(tag, "Scheduler connection lost.");
-                    return -1;
+                    return WORKER_LOOP_DISCONNECTED;
                 }
 
                 log_line(tag, "Received message type %u (%u bytes)", type, len);
@@ -281,6 +281,39 @@ static int worker_event_loop(
                             log_line(tag, "Failed to handle kill request.");
                         }
                         break;
+
+                    case MSG_BINARY_DATA:
+                    case MSG_BINARY_CACHED:
+                        if (worker_handle_binary(conn, jobs, type, payload, len) < 0) {
+                            free(payload);
+                            return WORKER_LOOP_DISCONNECTED;
+                        }
+                        break;
+
+                    case MSG_CHECKPOINT_DATA:
+                        if (worker_handle_checkpoint(conn, jobs, payload, len) < 0) {
+                            free(payload);
+                            return WORKER_LOOP_DISCONNECTED;
+                        }
+                        break;
+
+                    case MSG_MIGRATE_JOB: {
+                        p_job_ref_t ref;
+                        if (len != sizeof(ref)) {
+                            log_line(tag, "Malformed migration request.");
+                            break;
+                        }
+
+                        memcpy(&ref, payload, sizeof(ref));
+                        worker_job_process_t *p = worker_jobs_find(jobs, ref.job_id);
+
+                        if (!p || p->pid <= 0) {
+                            log_line(tag, "Job %d has no running process.", ref.job_id);
+                        } else if (worker_begin_migration(p) < 0) {
+                            log_line(tag, "Migration of Job %d failed: %s", ref.job_id, strerror(errno));
+                        }
+                        break;
+                    }
 
                     default:
                         log_line(tag, "Unhandled message type %u", type);
@@ -413,6 +446,8 @@ int main(int argc, char **argv) {
 
     worker_job_table_t jobs;
     worker_jobs_init(&jobs);
+
+    jobs.cache = &cache;
 
     for (;;) {
         int result = worker_event_loop(&conn, &jobs);

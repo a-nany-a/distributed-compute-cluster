@@ -8,10 +8,13 @@
 #include <stddef.h>
 
 #include "../common/types.h"
+#include "../common/proto.h"
 
 #define DEFAULT_DISCOVERY_PORT 9999
 
 #define WORKER_NPROC_LIMIT 64
+
+struct worker_cache;
 
 typedef struct {
     char *scheduler_ip;
@@ -63,9 +66,11 @@ typedef struct {
     uint32_t checkpoint_seq;
 
     bool migrating;
+    bool migration_kill_sent;
     struct timespec migration_deadline;
 
     int checkpoint_fd;
+    char copied_name[MAX_PATH_LEN];
 } worker_job_process_t;
 
 typedef struct {
@@ -79,18 +84,25 @@ typedef struct {
     char pinned_hash[HASH_HEX_LEN];
     uint8_t *restore_data;
     uint32_t restore_len;
+
+    char binary_source[640];
 } worker_job_slot_t;
 
 typedef struct {
     worker_job_slot_t slots[MAX_JOBS_PER_WORKER];
     size_t count;
+
+    struct worker_cache *cache;
 } worker_job_table_t;
 
 int worker_start_job(
-    int32_t job_id,
-    const job_spec_t *spec,
-    const char *binary_source,
-    worker_job_process_t *process
+    int32_t job_id, 
+    const job_spec_t *spec,                 
+    const char *binary_source, 
+    worker_job_process_t *process,
+    bool has_restore, 
+    const uint8_t *restore_data,                 
+    uint32_t restore_len
 );
 
 int worker_poll_job(worker_job_process_t *process);
@@ -211,6 +223,21 @@ int worker_begin_migration(
 
 int worker_check_migration(
     worker_job_process_t *process
+);
+
+int worker_handle_binary(
+    worker_connection_t *conn, 
+    worker_job_table_t *jobs,   
+    uint32_t type, 
+    const void *payload, 
+    uint32_t len
+);
+
+int worker_handle_checkpoint(
+    worker_connection_t *conn, 
+    worker_job_table_t *jobs,               
+    const void *payload, 
+    uint32_t len
 );
 
 #endif

@@ -369,11 +369,52 @@ static int resolve_binary_source(
     return 0;
 }
 
+static int restore_state(int dirfd, const uint8_t *data, uint32_t len)
+{
+    if (len > CHECKPOINT_MAX || (len && !data)) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    int fd = openat(dirfd, "state", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return -1;
+
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, data + off, len - off);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            int saved = n < 0 ? errno : EIO;
+            close(fd);
+            unlinkat(dirfd, "state", 0);
+            errno = saved;
+            return -1;
+        }
+        off += (size_t)n;
+    }
+
+    if (geteuid() == 0) {
+        struct passwd *pw = getpwnam("nobody");
+        if (!pw || fchown(fd, pw->pw_uid, pw->pw_gid) < 0) {
+            close(fd);
+            unlinkat(dirfd, "state", 0);
+            return -1;
+        }
+    }
+
+    return close(fd);
+}
+
 int worker_start_job(
-    int32_t job_id,
+    int32_t job_id, 
     const job_spec_t *spec,
-    const char *binary_source,
-    worker_job_process_t *process
+    const char *binary_source, 
+    worker_job_process_t *process,
+    bool has_restore, 
+    const uint8_t *restore_data,
+    uint32_t restore_len
 ) {
     if (spec == NULL || process == NULL ||
         spec->binary[0] == '\0' ||
@@ -395,6 +436,16 @@ int worker_start_job(
     }
 
     memset(process, 0, sizeof(*process));
+
+    if (binary_source) {
+        const char *name = get_basename(spec->binary);
+        if (!*name || !strcmp(name, ".") || !strcmp(name, "..") ||
+            !strcmp(name, "checkpoint") || !strcmp(name, "output.log")) {
+            errno = EINVAL;
+            return -1;
+        }
+        snprintf(process->copied_name, sizeof(process->copied_name), "%s", name);
+    }
 
     process->output_fd = -1;
     process->checkpoint_fd = -1;
@@ -451,6 +502,28 @@ int worker_start_job(
         process->workdir_created = false;
         errno = saved_errno;
         return -1;
+    }
+
+    if (has_restore) {
+        struct stat st;
+        if (restore_state(process->checkpoint_fd, restore_data, restore_len) < 0 ||
+            fstatat(process->checkpoint_fd, "state", &st, AT_SYMLINK_NOFOLLOW) < 0) {
+            int saved = errno;
+            unlinkat(process->checkpoint_fd, "state", 0);
+            close(process->checkpoint_fd);
+            process->checkpoint_fd = -1;
+            rmdir(checkpoint_dir);
+            rmdir(process->workdir);
+            process->workdir_created = false;
+            errno = saved;
+            return -1;
+        }
+        process->checkpoint_seen = true;
+    #ifdef __APPLE__
+        process->checkpoint_mtime = st.st_mtimespec;
+    #else
+        process->checkpoint_mtime = st.st_mtim;
+    #endif
     }
 
     pid_t pid = fork();
@@ -579,6 +652,13 @@ int worker_cleanup_job(
 
     if (unlink(path) < 0 && errno != ENOENT)
         return -1;
+
+    if (process->copied_name[0]) {
+        char copied[sizeof(process->workdir) + MAX_PATH_LEN + 1];
+        snprintf(copied, sizeof(copied), "%s/%s", process->workdir, process->copied_name);
+        if (unlink(copied) < 0 && errno != ENOENT)
+            return -1;
+    }
 
     if (rmdir(process->workdir) < 0)
         return -1;

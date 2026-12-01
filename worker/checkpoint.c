@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <signal.h>
 
 int worker_prepare_checkpoint(const char *workdir)
 {
@@ -125,4 +126,51 @@ static bool deadline_reached(
 )
 {
     return now->tv_sec > deadline->tv_sec || (now->tv_sec == deadline->tv_sec && now->tv_nsec >= deadline->tv_nsec);
+}
+
+int worker_begin_migration(worker_job_process_t *p)
+{
+    if (!p || p->pid <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (p->finished || p->migrating || p->kill_reason != KILL_NONE)
+        return 0;
+
+    int state = worker_poll_job(p);
+    if (state < 0)
+        return -1;
+    if (state == 1 || p->kill_reason != KILL_NONE)
+        return 0;
+
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline) < 0)
+        return -1;
+    deadline.tv_sec += MIGRATE_GRACE_S;
+
+    if (kill(p->pid, SIGTERM) < 0)
+        return errno == ESRCH ? 0 : -1;
+
+    p->kill_reason = KILL_MIGRATE;
+    p->migrating = true;
+    p->migration_deadline = deadline;
+    return 0;
+}
+
+int worker_check_migration(worker_job_process_t *p)
+{
+    if (!p->migrating || p->finished || p->migration_kill_sent)
+        return 0;
+
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0)
+        return -1;
+    if (!deadline_reached(&p->migration_deadline, &now))
+        return 0;
+
+    if (kill(p->pid, SIGKILL) < 0 && errno != ESRCH)
+        return -1;
+
+    p->migration_kill_sent = true;
+    return 0;
 }
