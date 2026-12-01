@@ -17,6 +17,7 @@
 #include "../common/net.h"
 #include "../common/proto.h"
 #include "../common/log.h"
+#include "../common/discovery.h"
 
 static void usage(const char *program) {
     fprintf(stderr,
@@ -205,7 +206,7 @@ static int worker_event_loop(
         }
     };
 
-    log_line(tag, "Worker event loop started.");
+    log_line(tag, "Heartbeat active. Waiting for jobs...");
 
     struct timespec last_heartbeat;
 
@@ -265,8 +266,6 @@ static int worker_event_loop(
                     return WORKER_LOOP_DISCONNECTED;
                 }
 
-                log_line(tag, "Received message type %u (%u bytes)", type, len);
-
                 switch (type) {
 
                     case MSG_JOB_ASSIGN:
@@ -277,6 +276,15 @@ static int worker_event_loop(
                         break;
                     
                     case MSG_KILL_JOB:
+                        if (len == sizeof(p_kill_job_t)) {
+                            p_kill_job_t k;
+                            memcpy(&k, payload, sizeof(k));
+
+                            log_line(tag, "Job %d kill requested (%s), sending SIGKILL",
+                                k.job_id,
+                                k.reason == KILL_PREEMPT ? "preemption" : "cancel");
+                        }
+
                         if (worker_handle_kill(jobs, payload, len) < 0) {
                             log_line(tag, "Failed to handle kill request.");
                         }
@@ -305,6 +313,10 @@ static int worker_event_loop(
                         }
 
                         memcpy(&ref, payload, sizeof(ref));
+
+                        log_line(tag, "Job %d migration requested: SIGTERM, SIGKILL in %ds",
+                            ref.job_id, MIGRATE_GRACE_S);
+                            
                         worker_job_process_t *p = worker_jobs_find(jobs, ref.job_id);
 
                         if (!p || p->pid <= 0) {
@@ -420,11 +432,16 @@ int main(int argc, char **argv) {
     if (config.scheduler_ip != NULL) {
         printf("[WORKER] Fallback scheduler: %s:%u\n", config.scheduler_ip, config.scheduler_port);
     }
-
+    
     worker_cache_t cache;
 
     if (cache_init(&cache) < 0) {
         perror("cache_init");
+        return EXIT_FAILURE;
+    }
+
+    if (cache_scan(&cache) < 0) {
+        perror("cache_scan");
         return EXIT_FAILURE;
     }
 

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <string.h>
 
 void worker_diagnose_job(
     const worker_job_process_t *process,
@@ -15,7 +16,7 @@ void worker_diagnose_job(
     switch (process->kill_reason) {
 
         case KILL_TIMEOUT:
-            snprintf(buffer, size, "Wall-clock timeout exceeded (%d s limit).", process->time_limit_sec);
+            snprintf(buffer, size, "Wall-clock timeout exceeded (%ds limit).", process->time_limit_sec);
             return;
 
         case KILL_MEMORY:
@@ -55,11 +56,11 @@ void worker_diagnose_job(
                 break;
 
             case 126:
-                snprintf(buffer, size, "Job execution setup failed.");
+                snprintf(buffer, size, "Exited with code 126 (job setup failed).");
                 break;
 
             case 127:
-                snprintf(buffer, size, "Command not found or could not start.");
+                snprintf(buffer, size, "Exited with code 127 (command not found).");
                 break;
 
             default:
@@ -77,15 +78,15 @@ void worker_diagnose_job(
         switch (sig) {
 
             case SIGSEGV:
-                snprintf(buffer, size, "Terminated by SIGSEGV (Segmentation fault).");
+                snprintf(buffer, size, "Terminated by signal %d (SIGSEGV - Segmentation Fault).", sig);
                 break;
 
             case SIGFPE:
-                snprintf(buffer, size, "Terminated by SIGFPE (Floating point exception).");
+                snprintf(buffer, size, "Terminated by signal %d (SIGFPE - Floating Point Exception).", sig);
                 break;
 
             case SIGABRT:
-                snprintf(buffer, size, "Terminated by SIGABRT (Aborted).");
+                snprintf(buffer, size, "Terminated by signal %d (SIGABRT - Aborted).", sig);
                 break;
 
             case SIGXCPU:
@@ -93,12 +94,14 @@ void worker_diagnose_job(
                 break;
 
             case SIGKILL:
-                snprintf(buffer, size, "Terminated by SIGKILL.");
+                snprintf(buffer, size, "Terminated by signal %d (SIGKILL - Killed).", sig);
                 break;
 
-            default:
-                snprintf(buffer, size, "Terminated by signal %d.", sig);
+            default: {
+                const char *description = strsignal(sig);
+                snprintf(buffer, size, "Terminated by signal %d (%s).", sig, description ? description : "Unknown signal");
                 break;
+            }
         }
 
         return;

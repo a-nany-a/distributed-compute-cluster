@@ -250,29 +250,36 @@ static int verified_size(const char *path, const char *expected, uint64_t *size)
         return -1;
     }
 
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    int ok = ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1;
-    unsigned char buf[8192], digest[EVP_MAX_MD_SIZE];
-    unsigned int length = 0;
+    sha256_ctx_t ctx;
+    uint8_t buf[8192];
+    uint8_t digest[32];
+    char hex[HASH_HEX_LEN];
+    int ok = 1;
 
-    while (ok) {
+    sha256_init(&ctx);
+
+    for (;;) {
         ssize_t n = read(fd, buf, sizeof(buf));
+
         if (n < 0 && errno == EINTR)
             continue;
+
         if (n == 0)
             break;
-        ok = n > 0 && EVP_DigestUpdate(ctx, buf, (size_t)n) == 1;
-    }
-    if (ok)
-        ok = EVP_DigestFinal_ex(ctx, digest, &length) == 1 && length == 32;
 
-    EVP_MD_CTX_free(ctx);
+        if (n < 0) {
+            ok = 0;
+            break;
+        }
+
+        sha256_update(&ctx, buf, (size_t)n);
+    }
+
     close(fd);
 
-    char hex[HASH_HEX_LEN];
     if (ok) {
-        for (unsigned i = 0; i < length; ++i)
-            snprintf(hex + 2 * i, 3, "%02x", (unsigned)digest[i]);
+        sha256_final(&ctx, digest);
+        sha256_hex(digest, hex);
         ok = strcmp(hex, expected) == 0;
     }
     if (!ok) {

@@ -11,6 +11,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/wait.h>
+#include <stdarg.h>
 #include "cache.h"
 
 void worker_jobs_init(worker_job_table_t *table)
@@ -110,6 +111,24 @@ int worker_jobs_remove(
     return -1;
 }
 
+static void job_log(const worker_connection_t *conn, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+
+static void job_log(const worker_connection_t *conn, const char *fmt, ...)
+{
+    char tag[32];
+    char message[512];
+    va_list args;
+
+    snprintf(tag, sizeof(tag), "WORKER %d", conn->worker_id);
+
+    va_start(args, fmt);
+    vsnprintf(message, sizeof(message), fmt, args);
+    va_end(args);
+
+    log_line(tag, "%s", message);
+}
+
 static int report_start_failure(
     worker_connection_t *conn,
     int32_t job_id,
@@ -117,6 +136,8 @@ static int report_start_failure(
 )
 {
     p_job_done_t done = {0};
+
+    job_log(conn, "Job %d FAILED to start: %s", job_id, reason);
 
     done.job_id = job_id;
     done.exited_normally = 1;
@@ -160,6 +181,11 @@ static int start_if_ready(
                      source, &s->process, s->assignment.has_checkpoint != 0,
                      s->restore_data, s->restore_len) < 0)
     return fail_pending(conn, jobs, s, "Could not start or restore job");
+
+    job_log(conn, "Job %d ASSIGNED, forking... (pid %d%s)",
+        s->assignment.job_id,
+        (int)s->process.pid,
+        s->assignment.has_checkpoint ? ", restored from checkpoint" : "");
 
     free(s->restore_data);
     s->restore_data = NULL;
@@ -213,9 +239,6 @@ int worker_handle_assignment(
         (a.binary_mode != BIN_BY_NAME && a.binary_mode != BIN_FOLLOWS) ||
         (a.binary_mode == BIN_FOLLOWS && !artifact_hash_valid(a.hash)))
         return report_start_failure(conn, a.job_id, "Invalid assignment");
-
-    if (a.has_checkpoint)
-        return report_start_failure(conn, a.job_id, "Restore not enabled yet");
 
     if (!worker_jobs_add(jobs, a.job_id))
         return report_start_failure(conn, a.job_id, "No free job slot");
@@ -311,6 +334,14 @@ static int report_job_done(
     done.cpu_time_ms = process->telemetry.cpu_time_ms;
 
     worker_diagnose_job(process, done.diagnosis, sizeof(done.diagnosis));
+
+    if (done.kill_reason == KILL_PREEMPT || done.kill_reason == KILL_MIGRATE || done.kill_reason == KILL_CANCEL) {
+        job_log(conn, "Job %d stopped (%s)", done.job_id, done.diagnosis);
+    } else if (done.exited_normally && done.exit_code == 0) {
+        job_log(conn, "Job %d COMPLETED", done.job_id);
+    } else {
+        job_log(conn, "Job %d FAILED. Diagnosis: %s", done.job_id, done.diagnosis);
+    }
 
     return send_msg(conn->fd, MSG_JOB_DONE, &done, sizeof(done));
 }

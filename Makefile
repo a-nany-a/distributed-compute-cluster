@@ -15,10 +15,10 @@ worker:    $(BUILD)/worker
 client:    $(BUILD)/client
 
 $(BUILD)/scheduler: $(wildcard scheduler/*.c scheduler/*.h) $(COMMON) $(HDRS) | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) -lcrypto
+	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) 
 
 $(BUILD)/worker: $(wildcard worker/*.c worker/*.h) $(COMMON) $(HDRS) | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) -lcrypto
+	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) 
 
 $(BUILD)/client: $(wildcard client/*.c client/*.h) $(COMMON) $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^)

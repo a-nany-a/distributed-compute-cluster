@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <stdio.h>
 
 static int read_program(const char *path, uint8_t **bytes, uint32_t *size)
 {

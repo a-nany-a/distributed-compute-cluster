@@ -101,20 +101,13 @@ static const char *get_basename(const char *path) {
 }
 
 static int setup_workdir(
-    int32_t job_id,
+    const char *workdir,
     const char *binary_source,
     const char *binary_name,
-    char *workdir,
-    size_t workdir_size,
     char *executable,
     size_t executable_size
 ) {
-    if (snprintf(
-        workdir,
-        workdir_size,
-        "/tmp/osn_job_%d",
-        job_id
-    ) >= (int)workdir_size) {
+    if (chdir(workdir) < 0) {
         return -1;
     }
 
@@ -279,22 +272,19 @@ static int redirect_output(void) {
 }
 
 static void execute_child(
-    int32_t job_id,
+    const char *workdir,
     const job_spec_t *spec,
     const char *binary_source
 ) {
-    char workdir[64];
     char executable[512];
 
     if (setup_workdir(
-        job_id,
-        binary_source,
-        spec->binary,
-        workdir,
-        sizeof(workdir),
-        executable,
-        sizeof(executable)
-    ) < 0) {
+            workdir,
+            binary_source,
+            spec->binary,
+            executable,
+            sizeof(executable)
+        ) < 0) {
         _exit(126);
     }
 
@@ -478,9 +468,18 @@ int worker_start_job(
     process->deadline.tv_sec += spec->time_sec;
 
     if (mkdir(process->workdir, 0700) < 0) {
-        return -1;
-    }
+        if (errno != EEXIST)
+            return -1;
 
+        int n = snprintf(process->workdir, sizeof(process->workdir), "/tmp/osn_job_%d_XXXXXX", job_id);
+        if (n < 0 || (size_t)n >= sizeof(process->workdir)) {
+            errno = ENAMETOOLONG;
+            return -1;
+        }
+
+        if (mkdtemp(process->workdir) == NULL)
+            return -1;
+    }
     process->workdir_created = true;
 
     if (worker_prepare_checkpoint(process->workdir) < 0) {
@@ -547,7 +546,7 @@ int worker_start_job(
             _exit(126);
 
         execute_child(
-            job_id,
+            process->workdir,
             spec,
             binary_source != NULL ? resolved_source : NULL
         );
