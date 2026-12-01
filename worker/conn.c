@@ -88,11 +88,14 @@ int worker_connect(
 
     const char *scheduler_ip;
 
+    log_line("WORKER", "Looking for scheduler via UDP discovery (port %u)...",
+        (unsigned)config->discovery_port);
+
     if (discover_scheduler(config->discovery_port, ip, sizeof(ip), &port, "WORKER") == 0) {
 
         scheduler_ip = ip;
 
-        log_line("WORKER", "Discovered scheduler at %s:%u", scheduler_ip, port);
+        log_line("WORKER", "Scheduler found at %s:%u.", scheduler_ip, port);
 
     } else {
 
@@ -187,7 +190,12 @@ int worker_register(
 
     snprintf(tag, sizeof(tag), "WORKER %d", conn->worker_id);
 
-    log_line(tag, "Registered successfully.");
+    log_line(tag,
+         "Registered successfully. ID: %d. Capacity: %u Cores, %lluMB RAM, %u GPU.",
+         conn->worker_id,
+         config->cores,
+         (unsigned long long)config->ram_mb,
+         config->gpu);
 
     return 0;
 }
@@ -203,11 +211,10 @@ int worker_reconnect(
         if (worker_drain_requested())
             return -1;
 
-        log_line("WORKER", "Reconnect attempt %d/%d to %s:%u",
-                 attempt, max_attempts,
-                 conn->connected_ip, (unsigned)conn->connected_port);
+        log_line("WORKER", "Reconnect attempt %d/%d", attempt, max_attempts);
 
-        conn->fd = connect_tcp(conn->connected_ip, conn->connected_port);
+        if (worker_connect(config, conn) < 0)
+            conn->fd = -1;
 
         if (conn->fd >= 0) {
             if (worker_register(config, conn) == 0)
