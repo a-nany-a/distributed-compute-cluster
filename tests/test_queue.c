@@ -1,10 +1,6 @@
-/*
- * tests/test_queue.c
- *
- * Standalone test for scheduler/queue.c.
- * Build: gcc -Wall -Wextra -Icommon -Ischeduler -o build/test_queue \
- *            tests/test_queue.c scheduler/queue.c common/log.c
- */
+ //Standalone test for scheduler/queue.c.
+ //Build: gcc -Wall -Wextra -Icommon -Ischeduler -o build/test_queue \
+ //            tests/test_queue.c scheduler/queue.c common/log.c
 #include <stdio.h>
 
 #include "../scheduler/sched.h"

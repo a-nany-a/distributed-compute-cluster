@@ -1,6 +1,5 @@
 #!/bin/sh
 
-# OSN Project Zenith - Teammate B test runner
 # Run from the project root: ./tests/run_tests.sh
 
 set -eu

@@ -6,8 +6,7 @@
 
 #define ALLOCATION_SIZE (10 * 1024 * 1024)  // 10 MB
 
-int main(void)
-{
+int main(void){
     size_t total = 0;
 
     printf("Memory leak test started. PID: %d\n", getpid());

@@ -4,8 +4,7 @@
 #include <stdarg.h>
 #include <time.h>
 
-void log_line(const char *tag, const char *fmt, ...)
-{
+void log_line(const char *tag, const char *fmt, ...){
     time_t now = time(NULL);
     struct tm local_time;
 
