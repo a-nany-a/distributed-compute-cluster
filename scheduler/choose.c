@@ -59,13 +59,23 @@ worker_t *choose_worker(job_t *job, worker_t **candidates, int count)
         const worker_t *other = candidates[i];
         if (other == best)
             continue;
-        if (best->cpu_load_pct != other->cpu_load_pct) {
+        if ((best->nrunning == 0) != (other->nrunning == 0)) {
+            log_line("SCHEDULER", "Job %d -> Worker %d (chosen over %d: idle vs busy)",
+                     job->id, best->id, other->id);
+        } else if (has_cached_binary(best, job) != has_cached_binary(other, job)) {
+            log_line("SCHEDULER",
+                     "Job %d -> Worker %d (chosen over %d: binary cached vs not cached, both %s)",
+                     job->id, best->id, other->id, best->nrunning == 0 ? "idle" : "busy");
+        } else if (best->cpu_load_pct != other->cpu_load_pct) {
             log_line("SCHEDULER", "Job %d -> Worker %d (chosen over %d: CPU %d%% vs %d%%)",
                      job->id, best->id, other->id, best->cpu_load_pct, other->cpu_load_pct);
-        } else {
+        } else if (best->nrunning != other->nrunning) {
             log_line("SCHEDULER",
                      "Job %d -> Worker %d (chosen over %d: %d vs %d running jobs)",
                      job->id, best->id, other->id, best->nrunning, other->nrunning);
+        } else {
+            log_line("SCHEDULER", "Job %d -> Worker %d (tied with Worker %d)",
+                     job->id, best->id, other->id);
         }
     }
     return best;

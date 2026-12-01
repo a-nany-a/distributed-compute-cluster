@@ -5,10 +5,15 @@
 #include "log.h"
 
 static int32_t logged_against[MAX_JOBS + 1];
+static bool skipped_last_pass[MAX_JOBS + 1];
 
 void quota_pass_begin(void)
 {
-    memset(logged_against, 0, sizeof(logged_against));
+    for (int32_t id = 1; id <= g_last_job_id; ++id) {
+        if (!skipped_last_pass[id])
+            logged_against[id] = 0;
+        skipped_last_pass[id] = false;
+    }
 }
 
 static int64_t running_cores(const char *user)
@@ -42,6 +47,7 @@ bool quota_should_skip(job_t *job)
             100 * running_cores(other->user) > quota_scaled)
             continue;
 
+        skipped_last_pass[job->id] = true;
         if (logged_against[job->id] != other->id) {
             log_line("SCHEDULER",
                      "Skipping Job %d (user %s, quota exceeded) in favor of Job %d (user %s)",
