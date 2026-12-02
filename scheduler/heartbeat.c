@@ -18,8 +18,8 @@ heartbeat can look 2s old and make a healthy worker flap to SUSPECTED.
  */
 static int64_t g_last_hb_ms[MAX_WORKERS];
 
-//Half an interval of slack so a slightly late heartbeat is not "missed"
-#define HEARTBEAT_GRACE_MS 500
+//An interval of slack so a slightly late heartbeat is not "missed"
+#define HEARTBEAT_GRACE_MS 1000
 
 static int64_t now_ms(void)
 {
