@@ -127,8 +127,15 @@ void sched_pass(void){
 
     //Step 1: order
     time_t now = time(NULL);
-    for (int i = 0; i < n; i++)
-        jobs[i]->eff_prio = effective_prio(jobs[i], now);
+    for (int i = 0; i < n; i++) {
+        int np = effective_prio(jobs[i], now);
+        //Sec 4B: log each aging step, e.g. "Job 2 aged: priority 3 -> 2 (waited 10s)"
+        if (g_cfg.algo == ALGO_PRIORITY && np < jobs[i]->eff_prio)
+            log_line("SCHEDULER", "Job %d aged: priority %d -> %d (waited %lds)",
+                     jobs[i]->id, jobs[i]->eff_prio, np,
+                     (long)(now - jobs[i]->queued_since));
+        jobs[i]->eff_prio = np;
+    }
     qsort(jobs, (size_t)n, sizeof(jobs[0]),
           g_cfg.algo == ALGO_FIFO ? cmp_fifo : cmp_priority);
 

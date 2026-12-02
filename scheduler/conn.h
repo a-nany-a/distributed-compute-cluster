@@ -17,7 +17,7 @@
 #include "proto.h"
 
 #define MAX_CONNS        256
-#define CONN_OUT_LIMIT   (8u * 1024u * 1024u)  /* drop peers that stop reading */
+#define CONN_OUT_LIMIT   (MAX_PAYLOAD + 8u * 1024u * 1024u)  // largest message + room for others
 
 typedef enum {
     CONN_UNKNOWN = 0,   /* nothing received yet                  */

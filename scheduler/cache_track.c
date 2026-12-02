@@ -105,7 +105,7 @@ static void send_full_program(job_t *j, worker_t *w)
 
     conn_send2(&g_conns[w->conn], MSG_BINARY_DATA, &header, sizeof(header), bytes, size);
 
-    log_line("SCHEDULER", "Job %d: queued %u bytes for Worker %d", j->id, size, w->id);
+    log_line("SCHEDULER", "Job %d: sent %s (%u bytes, sha256 %.8s...) -> Worker %d",j->id, j->spec.binary, size, j->binary_hash, w->id);
     free(bytes);
 }
 
@@ -119,8 +119,8 @@ void send_binary_or_cached(job_t *j, worker_t *w)
     p_binary_ref_t ref = { .job_id = j->id };
     memcpy(ref.hash, j->binary_hash, sizeof(ref.hash));
     conn_send(&g_conns[w->conn], MSG_BINARY_CACHED, &ref, sizeof(ref));
-    log_line("SCHEDULER", "Job %d: cache reference sent to Worker %d",
-             j->id, w->id);
+    log_line("SCHEDULER", "Job %d: %s already cached (sha256 %.8s...) on Worker %d, not sending",
+        j->id, j->spec.binary, j->binary_hash, w->id);
 }
 
 void handle_cache_inventory(

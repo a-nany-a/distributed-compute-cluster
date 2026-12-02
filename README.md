@@ -105,7 +105,53 @@ The loopback suite passed on macOS and Linux. It uses simulated workers to check
 
 ## Teammate C — Scheduler core
 
-<!-- Scheduler teammate: add your section here. -->
+## Teammate C — Scheduler core
+
+**Contributor:** Tanisha
+
+- **Startup and event loop:** The scheduler accepts `<port> <FIFO|PRIORITY> [-discovery-port <port>]` and runs a single-threaded `poll()` event loop over the listening socket, the discovery socket, and every client and worker connection. All sockets are non-blocking, and each connection buffers partial messages, so a slow peer never stalls the scheduler and `status` or `nodes` never waits behind a scheduling decision.
+- **Registration and job queue:** Workers receive IDs starting at 1001, and clients identify themselves with their first message. Submissions are validated, and the queue holds at most 1024 jobs; a full queue returns `QUEUE_FULL` immediately. Jobs the scheduler requeues itself (rescue, preemption, migration) are never dropped.
+- **Scheduling pass:** A pass runs after every relevant event and at least once per second. FIFO starts jobs strictly in submission order, so the oldest job blocks those behind it. PRIORITY orders by effective priority, which improves by 1 for every 10 seconds a job waits, then by submission order. Jobs start only on `ALIVE` workers with enough free cores, RAM, and GPUs, and the pass follows the handout's order: preemption hold, quota, match, choose, preemption.
+- **Job lifecycle:** The scheduler reserves resources when a job starts and returns them exactly once when the worker reports the result. It turns the worker's report into `COMPLETED`, `FAILED` with the worker's diagnosis, `CANCELLED`, or a requeue, and ignores late reports about jobs that have already moved.
+- **Heartbeats and fault tolerance:** One missed heartbeat makes a worker `SUSPECTED`, and three in a row (about 6 seconds) make it `DEAD`. A dropped connection is treated the same way. Jobs on a dead worker move `RUNNING -> LOST -> QUEUED` and run elsewhere; after 3 attempts a job becomes `FAILED_PERMANENT`. Affected users receive warning events at each step.
+- **Preemption:** When a priority 1 job finds no worker, the scheduler picks the worker that needs the fewest kills and stops just enough `-preemptible` jobs, lowest priority first and newest first among equals. Preempted jobs return to the queue without using an attempt and wait until the priority 1 job has started. The hold is released if that job is cancelled or fails first.
+- **Checkpoints and migration:** The scheduler keeps the latest checkpoint for each job and sends it whenever the job starts again, whether after migration, preemption, or a dead worker. `migrate <job_id>` asks the worker to stop the job with `SIGTERM`, then `SIGKILL` after 2 seconds. The job returns to the queue without using an attempt and avoids its previous worker when another one qualifies. `status` reports the checkpoint number, size, and age.
+
+### Check scheduling and fault tolerance
+
+Start the scheduler as in the local demo, then start two workers in separate terminals:
+
+```sh
+sudo ./build/worker 127.0.0.1 18081 -cores 2 -ram 512 -discovery-port 20001
+sudo ./build/worker 127.0.0.1 18081 -cores 2 -ram 512 -discovery-port 20001
+```
+
+Enter these at the client prompt:
+
+```text
+submit ./tests/infinite_loop -cores 1 -ram 64 -time 60 -prio 2
+```
+
+Note which worker the job runs on, then stop that worker with Ctrl+Z. Within about 6 seconds the client should show the worker as `SUSPECTED` and then `DEAD`, followed by `Job 1 (attempt 1) moved back to QUEUED.` and `Job 1 (attempt 2) RUNNING on Worker ...`. Enter `fg` in the stopped worker's terminal afterwards.
+
+| Feature | How to check it |
+|---|---|
+| FIFO head-of-line blocking | Start the scheduler with `FIFO`. Submit a job with `-cores 8`, then one with `-cores 1`. Neither job starts. |
+| Priority aging | Start the scheduler with `PRIORITY`. Fill every worker, queue a `-prio 3` job, and keep submitting `-prio 1` jobs. After about 20 seconds the `-prio 3` job starts ahead of newer `-prio 1` jobs. |
+| Queue limit | The 1025th waiting submission is rejected with `QUEUE_FULL`. |
+| Preemption | Fill a worker with two `-preemptible -prio 3` jobs, then submit a `-prio 1` job that needs the whole worker. The scheduler log shows which jobs were preempted, and both return to the queue. |
+| Migration | Submit `./tests/checkpoint_counter`, wait for a few checkpoints, then run `migrate <job_id>`. The job continues on the other worker from its last checkpoint. |
+| Retry limit | Stop the worker running a job three times in a row. The job ends as `FAILED_PERMANENT`. |
+
+### Scheduler unit and loopback checks
+
+```sh
+gcc -Wall -Wextra -Icommon -Ischeduler -o build/test_queue tests/test_queue.c scheduler/queue.c common/log.c
+./build/test_queue
+gcc -Wall -Icommon -o build/fake_worker tests/fake_worker.c
+```
+
+`test_queue` checks the 1024-job limit, forced requeues, duplicates, and removal. `fake_worker` stands in for a real worker when testing the scheduler alone. It finishes jobs after 2 seconds, fails jobs whose name contains `fail`, keeps jobs whose name contains `long` running, and sends checkpoints for jobs whose name contains `ckpt`.
 
 ## Full-cluster integration results
 

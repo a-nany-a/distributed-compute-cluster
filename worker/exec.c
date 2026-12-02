@@ -211,8 +211,8 @@ static int apply_resource_limits(const job_spec_t *spec) {
         return -1;
     }
 
-    limit.rlim_cur = (rlim_t)spec->time_sec;
-    limit.rlim_max = (rlim_t)spec->time_sec;
+    limit.rlim_cur = (rlim_t)spec->time_sec;       // SIGXCPU here -> reported as timeout
+    limit.rlim_max = (rlim_t)spec->time_sec + 1;   // SIGKILL only if SIGXCPU is ignored
 
     if (setrlimit(RLIMIT_CPU, &limit) < 0) {
         return -1;

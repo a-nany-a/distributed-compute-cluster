@@ -199,14 +199,23 @@ int worker_check_memory(
     worker_job_process_t *process
 )
 {
-#ifdef __APPLE__
-
     if (process->finished || process->pid <= 0 || process->kill_reason != KILL_NONE) {
         return 0;
     }
 
+#ifdef __APPLE__
+    // macOS ignores RLIMIT_AS, so kill as soon as resident memory goes over -ram
     int64_t limit_kb =
         (int64_t)process->ram_limit_mb * 1024;
+#else
+    /*
+     * Linux: RLIMIT_AS makes malloc() fail instead of killing the job, and
+     * code + libraries count towards that limit, so a job runs out of memory
+     * before its RSS reaches -ram. Treat 90% of -ram as "out of memory".
+     */
+    int64_t limit_kb =
+        (int64_t)process->ram_limit_mb * 1024 * 9 / 10;
+#endif
 
     if (process->telemetry.rss_kb > limit_kb) {
 
@@ -218,12 +227,6 @@ int worker_check_memory(
 
         process->kill_reason = KILL_MEMORY;
     }
-
-#else
-
-    (void)process;
-
-#endif
 
     return 0;
 }
