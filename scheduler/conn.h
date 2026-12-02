@@ -36,6 +36,9 @@ typedef struct conn {
 
     uint8_t    *in;  size_t in_len,  in_cap;
     uint8_t    *out; size_t out_len, out_cap;
+
+    bool        backlogged;         // last flush could not send everything
+    int64_t     last_progress_ms;   // when a backlog last drained further (peer is alive)
 } conn_t;
 
 extern conn_t g_conns[MAX_CONNS];

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "conn.h"
@@ -163,9 +164,17 @@ int conn_send(conn_t *c, uint32_t type, const void *p, uint32_t len)
     return conn_send2(c, type, p, len, NULL, 0);
 }
 
+static int64_t mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 int conn_flush(conn_t *c)
 {
     size_t off = 0;
+    bool full = false;
     while (off < c->out_len) {
         ssize_t n = send(c->fd, c->out + off, c->out_len - off, 0);
         if (n > 0) {
@@ -174,11 +183,21 @@ int conn_flush(conn_t *c)
         }
         if (n < 0 && errno == EINTR)
             continue;
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-            break;                            /* rest goes out on POLLOUT */
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            full = true;
+            break;                            // rest goes out on POLLOUT
+        }
         conn_mark_closing(c);
         return -1;
     }
+    /*
+     * A backlog that keeps draining means the peer is reading our data,
+     * so it is alive even if its heartbeats are delayed (e.g. while it
+     * receives a large executable). heartbeat.c uses this time.
+     */
+    if (off > 0 && (full || c->backlogged))
+        c->last_progress_ms = mono_ms();
+    c->backlogged = full;
     memmove(c->out, c->out + off, c->out_len - off);
     c->out_len -= off;
     return 0;

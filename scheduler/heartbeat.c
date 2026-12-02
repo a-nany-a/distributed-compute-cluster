@@ -111,8 +111,13 @@ void heartbeat_check(void)
         if (g_last_hb_ms[i] == 0)               // just registered: start the clock
             g_last_hb_ms[i] = now;
 
-        // 2.5 s silent -> 1 missed, 4.5 s -> 2, 6.5 s -> 3 (DEAD)
-        int64_t silent = now - g_last_hb_ms[i] - HEARTBEAT_GRACE_MS;
+        // A worker still taking a large transfer from us counts as heard from
+        int64_t last = g_last_hb_ms[i];
+        if (w->conn >= 0 && g_conns[w->conn].last_progress_ms > last)
+            last = g_conns[w->conn].last_progress_ms;
+
+        // 3 s silent -> 1 missed, 5 s -> 2, 7 s -> 3 (DEAD)
+        int64_t silent = now - last - HEARTBEAT_GRACE_MS;
         int missed = silent < 0 ? 0 : (int)(silent / (HEARTBEAT_INTERVAL_S * 1000));
         if (missed == w->missed_heartbeats)
             continue;
