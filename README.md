@@ -34,7 +34,30 @@ The client and worker try UDP discovery first. The host and TCP port supplied on
 
 ## Teammate A — Worker
 
-<!-- Teammate A: add your section here. -->
+**Contributor:** Avani
+
+- **Discovery and registration:** The worker discovers the scheduler over UDP, falls back to the configured TCP address, and registers its CPU, RAM, and GPU capacity. Periodic heartbeats report CPU load and per-job resource usage.
+- **Job execution and output:** Each job runs in a child process with its own working directory and resource limits. The worker drops privileges when running as root, streams standard output and standard error to the scheduler, and cleans up after the job exits.
+- **Monitoring and diagnosis:** The worker tracks memory usage, CPU time, and page faults. It enforces wall-clock limits and reports why a job stopped, including nonzero exit codes, signals, timeouts, cancellation, and preemption.
+- **Executable caching:** The worker verifies transferred executables using SHA-256 and reuses cached copies on later submissions. It evicts least-recently-used entries when the cache fills and reports its inventory to the scheduler after registration.
+- **Checkpointing and migration:** Jobs can save progress in OSN_CHECKPOINT_DIR. The worker forwards checkpoint data to the scheduler and restores it when a job resumes on another worker. During migration, the source worker gives the job a grace period to write a final checkpoint.
+- **Draining and reconnection:** Entering drain or pressing Ctrl+C in the worker terminal stops new assignments and lets active jobs finish. If the scheduler connection drops, the worker cleans up jobs from the old session and attempts to reconnect.
+
+### Check worker execution
+
+With the local demo running, enter these commands at the client prompt:
+```bash
+nodes
+submit uname -cores 1 -ram 64 -time 5 -prio 1
+```
+
+`nodes` should show the worker as `ALIVE`. After the completion event, use the job ID returned by `submit`:
+```bash
+status <job_id>
+logs <job_id>
+```
+
+`status` should show `COMPLETED` and peak RAM usage. `logs` should show `Linux` or `Darwin`, depending on the worker host.
 
 ## Teammate B — Client and scheduler-facing features
 
